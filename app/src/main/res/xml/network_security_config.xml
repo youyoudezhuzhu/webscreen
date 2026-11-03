@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app itself only speaks plain HTTP to its own server on 127.0.0.1 for
+     the /healthz and /api/status probes (the Go server's own sockets are
+     native and not affected by this policy). Android's default policy disables
+     cleartext for targetSdk >= 28, so allow it here; there is no other Java
+     networking in this app.
+     If a future version talks to remote hosts, replace this with a
+     domain-config limited to 127.0.0.1/localhost. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

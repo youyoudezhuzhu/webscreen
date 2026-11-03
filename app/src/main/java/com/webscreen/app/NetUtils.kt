@@ -34,4 +34,25 @@ object NetUtils {
         val ip = localIpAddress() ?: return "http://<手机IP>:$port"
         return "http://$ip:$port"
     }
+
+    fun consoleUrl(port: Int): String = "${addressFor(port)}/console"
+
+    /** All non-loopback IPv4 addresses, for the diagnostics report. */
+    fun allAddresses(): List<String> {
+        val out = ArrayList<String>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return out
+            for (nif in interfaces) {
+                if (!nif.isUp || nif.isLoopback) continue
+                for (address in nif.inetAddresses) {
+                    if (address is Inet4Address && !address.isLoopbackAddress) {
+                        val host = address.hostAddress ?: continue
+                        out.add("${nif.name}: $host")
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
 }

@@ -52,14 +52,17 @@ webscreen 的投屏核心是 scrcpy-server：它是一个 Java jar，由 `app_pr
 `WebScreen-debug.apk`。
 
 workflow 文件：`.github/workflows/build.yml`，触发条件 `push` / `pull_request` /
-`workflow_dispatch`（手动）。它做了三件事：
+`workflow_dispatch`（手动）。它依次执行：
 
 1. `GOOS=android GOARCH=arm64 make ci` 构建 webscreen 本机二进制；
 2. 把它作为 `app/src/main/jniLibs/arm64-v8a/libwebscreen.so` 放进 APK
    （保留 `lib*.so` 命名是为了让 Android 安装时把它释放到
-   `nativeLibraryDir`，并允许 `android:extractNativeLibs=true` 让它以真实文件存在，
-   这样才能 `cp` 到 `/data/local/tmp` 再执行）；
-3. `./gradlew assembleDebug` 出包并上传 artifact。
+   `nativeLibraryDir`，并通过 `packaging.jniLibs.useLegacyPackaging = true`
+   让它以真实文件存在，这样才能 `cp` 到 `/data/local/tmp` 再执行）；
+3. 安装 JDK 17、Android SDK 34 / build-tools 34.0.0；
+4. 从 `ci/signing/webscreen.p12.b64` 还原固定测试签名密钥（可用 CI Secret 替换）；
+5. `./gradlew assembleDebug` 出包，并检查 APK 里确实含 `lib/arm64-v8a/libwebscreen.so`；
+6. 上传 artifact `WebScreen-debug`。
 
 本地构建（可选）：
 
@@ -77,21 +80,78 @@ cp dist/webscreen-android-arm64 app/src/main/jniLibs/arm64-v8a/libwebscreen.so
 
 1. 安装 `WebScreen-debug.apk`（arm64 设备）。
 2. 打开 App，第一次会请求 Root 授权：**在 Magisk / KernelSU / APatch 的弹窗里点「允许」**。
-   App 用 `su -c id` 检测，只有拿到 `uid=0(root)` 才会启用「启动 WebScreen」；
-   没有 Root（或还没批准）时界面会明确显示「需要 Root 权限才能运行 WebScreen」。
+   App 用 `su -c id` 检测，只有拿到 uid=0 才会启用「启动」；
+   没有 Root（或还没批准）时首页明确显示「未获得 Root 权限」，可点「重新检测」。
    注意：部分 root 管理器把新应用默认设为「静默拒绝」，此时不会弹窗，
    需要在管理器里手动找到 WebScreen 并允许（允许后 App 会自动检测到，无需重启）。
-3. 可选：填 6 位 PIN（对应原项目的 PIN 认证）、打开「开机自动启动」。
-4. 点「启动 WebScreen」。看到 `● Running` 后，界面会显示
-   `http://手机IP:8079`，点「复制地址」可直接复制。
+3. 进入「设置」页（右上角齿轮）配置：端口（1024–65535）、6 位 PIN、开机自动启动。
+   **PIN 留空 = 无认证模式**：启动时会显式传 `-no-auth`，首页与设置页都会显示
+   「无认证模式」风险提示——局域网内任何能访问该端口的人都能查看并控制这台手机。
+4. 回到首页点「启动」。状态会显示 `启动中 → 运行中`：这是用 Go 进程退出码 +
+   `http://127.0.0.1:<port>/healthz` 判定出来的真实状态，不是猜 PID。
+   运行后首页显示 `http://手机IP:8079`，可「复制地址」或「打开控制台」。
 5. 手机和 PC 连同一个局域网，PC 浏览器打开该地址即可：选设备列表里的「本机」→ 开始投屏。
 
-服务跑在前台 Service 里：关掉 Activity 或关掉浏览器都不会停；屏幕熄灭也能继续
-（Android 14+ 使用 `specialUse` 类型的前台服务，Android 13+ 会请求通知权限）。
+服务跑在前台 Service 里：关掉 Activity 或关掉浏览器都不会停。前台服务类型按
+`connectedDevice → specialUse → mediaPlayback → 清单默认类型` 的顺序申请
+（targetSdk 34；`connectedDevice` 需要 `FOREGROUND_SERVICE_CONNECTED_DEVICE` 权限），
+任何启动路径（首页按钮 / 开机广播 / 系统重启）都会在 5 秒内调用 `startForeground()`；
+若所有类型都被系统拒绝，会安全降级（停止服务并记录错误），**不会再因为
+`RemoteServiceException: did not then call Service.startForeground()` 崩溃**。
+Android 13+ 会请求通知权限；「熄屏后是否继续收流」仍取决于 ROM 的省电策略
+（本改动未在真机验证，见文末）。
 
-## 已修复的两个上游 bug（真机日志定位）
+## 服务状态机、健康检查与自动恢复
 
-这两个都是**上游 webscreen/scrcpy 交互本身就有的问题**（在 PC + adb 的用法下同样会出现），
+Go 服务端从 1.4.0 起提供 `GET /healthz`（无需认证），返回
+`{"status":"ok|degraded|error","state":"RUNNING|...","version":"1.4.0",...}`，
+健康时 HTTP 200、异常时 503。APK 不再用「进程内布尔值 + 每 2 秒扫 `/proc` +
+偶尔 `su pgrep`」三套互相矛盾的判据，而是由 `WebScreenService` 维护唯一状态机：
+
+| 状态 | 含义 | 进入条件 |
+|---|---|---|
+| `STOPPED` | 未运行 | 用户停止 / 从未启动 |
+| `STARTING` | 正在启动，等待健康检查 | 已拉起 Go 进程，`/healthz` 尚未就绪（45 秒宽限） |
+| `RUNNING` | 运行且健康 | `/healthz` 返回 200 且 `state=RUNNING` |
+| `DEGRADED` | 进程存活但服务不健康 | `/healthz` 返回 `degraded`/503/不可达，但进程没退出 |
+| `RECOVERING` | 异常退出，按指数退避自动重启 | 进程退出后（最多 3 次） |
+| `STOPPING` | 正在停止 | 用户停止 / 重启，等待端口释放 |
+| `ERROR` | 启动失败或多次重启仍失败 | 需要人工处理，界面给出原因 |
+
+配套机制：
+
+- **异常自动恢复**：Go 进程意外退出后按 **2s → 4s → 8s** 退避重启，最多 3 次；
+  仍失败则进入 `ERROR` 并在首页/通知中明确提示。手动停止、首次启动失败、
+  进程稳定运行超过 60 秒（计数清零）都不会触发崩溃循环刷屏；重启有防抖，
+  同一时刻只会有一个重启任务。
+- **接管已有实例**：如果 App 进程被杀但 root 起的 Go 进程还活着（或由开机自启
+  启动），再次打开 App / 点启动时会先探测 `/healthz`，直接接管状态监控，
+  而不是再起一个实例去抢端口。
+- **停止有闭环**：停止时先 `destroy()` 再清理 scrcpy/webscreen 残留进程，
+  最后探测端口释放（最多 6 秒），失败会写进状态详情。
+- **UI 只订阅**：首页/日志页只读 `ServerState`，不做任何 `/proc`、`pgrep` 或
+  PID 推断。连接数来自已认证的 `GET /api/status`（设置 PIN 时自动用
+  `/api/unlock` 换取 token）。
+
+## 设置 / 日志 / 诊断导出
+
+- **首页**：运行状态（含阶段说明、运行时长、服务端版本、实际前台服务类型）、
+  Root 状态、访问地址与端口、启动/停止/重启、打开 Web 控制台、当前连接数与
+  在线设备数、无认证风险提示、最近错误、日志入口。
+- **设置页**（独立页面）：端口校验、PIN（启用/修改/清空，修改后提示可立即重启）、
+  开机自动启动、通知权限状态、实际前台服务类型、App/服务端版本与机型、
+  导出诊断报告。
+- **日志页**（独立页面）：最近 1000 行带时间戳的内存日志，支持自动滚动、清空、
+  导出/分享。
+- **诊断导出**：把当前状态机字段、`/healthz` 字段、配置摘要（端口/PIN 是否启用/
+  自启/地址列表）、机型与最近日志写入
+  `Android/data/com.webscreen.app/files/diagnostics/webscreen-diagnostics-<时间>.txt`，
+  同时拉起系统分享面板，便于用户直接发回排障报告（PIN 不会被写进报告）。
+
+
+## 已修复的三个上游 bug（真机日志定位）
+
+这三个都是**上游 webscreen/scrcpy 交互本身就有的问题**（在 PC + adb 的用法下同样会出现），
 本 fork 修掉了它们：
 
 ### 1. 点 HID 输入后整个流卡死
@@ -174,9 +234,22 @@ Create Answer failed: unable to populate media section, RTPSender created with n
 ## 端口
 
 APK 默认使用 **8079**（原程序命令行默认是 8081，APK 启动时显式传 `-port 8079`），
-并监听 `0.0.0.0`，局域网内其它设备可以访问。
+并监听 `0.0.0.0`，局域网内其它设备可以访问。端口可在「设置」页修改（校验范围
+1024–65535），保存后提示是否立即重启服务生效；若端口已被残留进程占用，
+首页错误卡片与日志会给出原因。
+
+## PIN 与无认证模式
+
+- 设置 6 位 PIN 时：APK 通过环境变量 `webscreen_pin` 把 PIN 传给 Go 进程
+  （避免出现在 `ps` 可见的命令行里），数据目录为
+  `/data/local/tmp/webscreen`（通过 `webscreen_datadir` 传入）。
+- PIN 留空时：APK **显式**传 `-no-auth`。`main.go` 不再把空 PIN 静默当成
+  「无认证」——不传 `-pin`/`-no-auth` 时它会生成并持久化一个随机 PIN。
+  因此「关闭认证」永远是用户在设置页做出的显式选择，并在首页/设置页持续警示。
 
 ## 已验证 / 未验证
+
+### 历史版本（1.2.x）真机已验证
 
 已在真机验证（OnePlus 7 Pro，Android 16，KernelSU-Next root，arm64）：
 
@@ -189,7 +262,25 @@ APK 默认使用 **8079**（原程序命令行默认是 8081，APK 启动时显�
 - 设备列表显示真实机型名（本地 getprop）；编码器下拉来自本机 `media_codecs*.xml`
   （c2.qti.avc.encoder 等），不再依赖 adb。
 
-未验证 / 已知限制：
+以上验证对应 **1.2.x 版界面与服务实现**（单页 ScrollView、旧前台服务逻辑）。
+1.4.0 的界面/状态机/前台服务改造是重写后的代码，**没有在真机上复验**（见下）。
+
+### 1.4.0 本次改动：仅静态/构建验证，未真机验证
+
+以下项目本次只做了代码审查与 `./gradlew assembleDebug` 构建验证，
+**没有安装到真机运行**（构建环境虽有 USB 连接的 Samsung SM-F731U / Android 16，
+但那不是本项目的设备，未做安装等破坏性操作）：
+
+- Android 15/16 上开机自启（`BOOT_COMPLETED` → `startForegroundService` →
+  5 秒内 `startForeground`）的实际可用性；
+- 前台服务类型 `connectedDevice` 是否被 ROM 接受（以及 specialUse/mediaPlayback
+  兜底顺序的实际表现）；熄屏/后台保活是否生效；
+- `/healthz` 状态机在真机上的 STARTING→RUNNING 时序（Go 服务在 root 下启动耗时）；
+- 异常退出后的指数退避自动重启、接管已有实例、停止后端口释放的真实表现；
+- 新首页/设置页/日志页的视觉与交互（Material 3 深色主题）在真机上的观感；
+- `/api/status` 连接数在设置 PIN 时通过 `/api/unlock` 取 token 的真实链路。
+
+### 其它已知限制
 
 - 浏览器端 Audio / 鼠标 / 键盘 / 触摸 / 剪贴板 未逐项实测（视频通路已通）；
 - 「App 内点启动 → 服务跑起来」这一步在**本机 KernelSU 默认静默拒绝新应用**的策略下

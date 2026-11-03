@@ -1,13 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#121212</color>
-    <color name="card">#1E1F20</color>
-    <color name="card_stroke">#2C2E30</color>
-    <color name="accent">#4DB6AC</color>
-    <color name="accent_dim">#2F6E68</color>
-    <color name="text_primary">#ECECEC</color>
-    <color name="text_secondary">#9AA0A6</color>
-    <color name="ok">#6EC7AD</color>
-    <color name="warn">#D98B72</color>
+    <!-- Material 3 dark palette (teal accent, near-black surfaces). -->
+    <color name="bg">#0E1116</color>
+    <color name="surface">#151A20</color>
+    <color name="surface_container">#1A2027</color>
+    <color name="surface_variant">#242C35</color>
+    <color name="outline">#2F3945</color>
+
+    <color name="primary">#4FD1C5</color>
+    <color name="on_primary">#00201C</color>
+    <color name="primary_container">#0E3B36</color>
+    <color name="on_primary_container">#A9F2EA</color>
+    <color name="secondary">#8AB4F8</color>
+    <color name="on_secondary">#0B1B33</color>
+
+    <color name="on_surface">#E6EBF1</color>
+    <color name="on_surface_variant">#9AA6B2</color>
+
+    <color name="error">#FF8A80</color>
+    <color name="error_container">#3B1517</color>
+    <color name="on_error_container">#FFDAD6</color>
+    <color name="warn">#F5C26B</color>
+    <color name="warn_container">#3A2E15</color>
+    <color name="ok">#6EDBB5</color>
+    <color name="ok_container">#12302A</color>
+
+    <!-- Status colors used by StatusUi. -->
+    <color name="status_ok">#6EDBB5</color>
+    <color name="status_warn">#F5C26B</color>
+    <color name="status_error">#FF8A80</color>
+    <color name="status_busy">#8AB4F8</color>
+    <color name="status_idle">#7C8794</color>
+
+    <!-- Code/log surface. -->
+    <color name="code_bg">#0A0D11</color>
+    <color name="code_text">#C6D0DA</color>
+
     <color name="ic_launcher_background">#0F1B1A</color>
 </resources>

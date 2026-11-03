@@ -1,36 +1,120 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">WebScreen</string>
-    <string name="subtitle">在浏览器里看这台手机的屏幕</string>
+    <string name="subtitle">手机屏幕 · 浏览器远程控制</string>
 
-    <string name="label_root">ROOT</string>
-    <string name="root_granted">● 已获得 Root</string>
-    <string name="need_root">需要 Root 权限才能运行 WebScreen</string>
+    <!-- Lifecycle state labels (mirror webservice.ServerState on the Go side). -->
+    <string name="state_stopped">已停止</string>
+    <string name="state_starting">启动中</string>
+    <string name="state_running">运行中</string>
+    <string name="state_degraded">降级运行</string>
+    <string name="state_recovering">自动恢复中</string>
+    <string name="state_stopping">正在停止</string>
+    <string name="state_error">发生错误</string>
 
-    <string name="label_server">SERVER</string>
-    <string name="server_running">● Running</string>
-    <string name="server_stopped">● Stopped</string>
-    <string name="server_error">● 启动失败：%1$s</string>
+    <string name="hint_stopped">webscreen 未运行，点「启动」开始</string>
+    <string name="hint_starting">正在启动 webscreen 并等待 /healthz 就绪…</string>
+    <string name="hint_running">健康检查通过，可在浏览器中打开访问地址</string>
+    <string name="hint_degraded">服务进程存活，但自检报告异常；请查看日志</string>
+    <string name="hint_recovering">服务异常退出，正在按指数退避自动重启</string>
+    <string name="hint_stopping">正在停止 webscreen 及其 scrcpy 会话…</string>
+    <string name="hint_error">启动失败，请根据下方错误与日志排查</string>
 
-    <string name="label_port">端口</string>
+    <string name="badge_healthy">健康</string>
+    <string name="badge_degraded">降级</string>
+    <string name="badge_error">错误</string>
+    <string name="badge_idle">空闲</string>
+    <string name="badge_busy">处理中</string>
+
+    <!-- Home screen -->
     <string name="label_address">访问地址</string>
-    <string name="address_hint">%1$s</string>
+    <string name="label_root">ROOT</string>
+    <string name="label_connections">当前连接</string>
+    <string name="label_logs">运行日志</string>
+
+    <string name="address_running">端口 %1$d · 监听 0.0.0.0，局域网内其它设备可访问</string>
+    <string name="address_stopped">端口 %1$d · 启动后可在局域网内访问</string>
     <string name="action_copy">复制地址</string>
     <string name="copied">已复制：%1$s</string>
+    <string name="action_open_console">打开控制台</string>
+    <string name="toast_no_browser">没有可用的浏览器，请手动访问：%1$s</string>
 
-    <string name="label_pin">PIN（可选，6 位数字）</string>
-    <string name="pin_hint">留空表示不需要 PIN</string>
-    <string name="invalid_pin">PIN 必须是 6 位数字，或留空</string>
-    <string name="label_autostart">开机自动启动</string>
+    <string name="action_start">启动</string>
+    <string name="action_stop">停止</string>
+    <string name="action_restart">重启服务</string>
 
-    <string name="action_start">启动 WebScreen</string>
-    <string name="action_stop">停止 WebScreen</string>
+    <string name="root_checking">正在检测 Root…</string>
+    <string name="root_granted">已获得 Root</string>
+    <string name="root_missing">未获得 Root 权限</string>
+    <string name="root_status_home">（见首页 Root 状态）</string>
+    <string name="need_root">需要 Root 权限才能运行 WebScreen。请在 Root 管理器中允许本应用后重试。</string>
+    <string name="action_recheck_root">重新检测</string>
 
-    <string name="label_log">运行日志</string>
-    <string name="action_clear">清空</string>
-    <string name="log_empty">（暂无输出）</string>
+    <string name="meta_uptime">运行 %1$s</string>
+    <string name="meta_version">v%1$s</string>
+    <string name="meta_foreground">前台服务 %1$s</string>
+    <string name="meta_transition">已进行 %1$d 秒</string>
+    <string name="meta_not_running">未在运行</string>
+    <string name="devices_online">在线设备 %1$d / %2$d</string>
+    <string name="devices_unknown">等待服务就绪</string>
+    <string name="action_view_logs">查看</string>
+    <string name="action_export">导出诊断报告</string>
 
-    <string name="notification_channel">WebScreen 服务</string>
-    <string name="notification_channel_desc">在前台保持 webscreen 服务器运行</string>
+    <string name="warning_no_auth_title">无认证模式</string>
+    <string name="warning_no_auth">当前未设置 PIN：启动时会显式传 -no-auth，局域网内任何能访问该端口的人都可以查看并控制这台手机。建议到「设置 → 安全」启用 6 位 PIN。</string>
+
+    <!-- Settings -->
+    <string name="settings_title">设置</string>
+    <string name="settings_service_title">服务设置</string>
+    <string name="settings_port_label">端口</string>
+    <string name="settings_port_helper">1024–65535；修改后需重启服务生效</string>
+    <string name="settings_pin_label">PIN（6 位数字，可留空）</string>
+    <string name="settings_pin_helper_empty">留空 = 无认证模式（高风险）</string>
+    <string name="settings_pin_helper_set">已启用 PIN 认证</string>
+    <string name="settings_autostart">开机自动启动</string>
+    <string name="settings_notification_title">通知与前台服务</string>
+    <string name="settings_notification_granted">通知权限已授予，前台服务状态会显示在通知栏</string>
+    <string name="settings_notification_missing">未授予通知权限：Android 13+ 上后台服务提醒可能不可见</string>
+    <string name="settings_notification_grant">授予通知权限</string>
+    <string name="settings_foreground_type">前台服务类型：%1$s</string>
+    <string name="settings_foreground_none">前台服务未运行（或尚未获得系统分配的类型）</string>
+    <string name="settings_about_title">关于</string>
+    <string name="settings_about_body">App 版本：%1$s\n服务端版本：%2$s\n%3$s</string>
+    <string name="settings_saved">设置已保存</string>
+    <string name="settings_restart_title">需要重启服务</string>
+    <string name="settings_restart_message">端口或 PIN 已更改，重启 webscreen 服务后生效。现在重启吗？</string>
+    <string name="settings_restart_now">立即重启</string>
+    <string name="settings_later">稍后</string>
+    <string name="settings_save">保存设置</string>
+    <string name="port_invalid">端口必须是 %1$d–%2$d 之间的整数</string>
+    <string name="pin_invalid">PIN 必须是 6 位数字，或留空</string>
+    <string name="toast_notifications_denied">未授予通知权限：前台服务提示可能不可见</string>
+
+    <!-- Log page -->
+    <string name="logs_title">运行日志</string>
+    <string name="logs_empty">（暂无输出）</string>
+    <string name="logs_autoscroll">自动滚动</string>
+    <string name="log_lines">%1$d 行</string>
+    <string name="action_clear_log">清空</string>
+    <string name="action_share_log">导出 / 分享</string>
+
+    <!-- Diagnostics export -->
+    <string name="export_saved">诊断报告已保存：%1$s</string>
+    <string name="export_failed">无法保存诊断报告：%1$s</string>
+
+    <!-- Foreground service notification -->
+    <string name="notification_title">WebScreen · %1$s</string>
     <string name="notification_running">运行中 · %1$s</string>
+    <string name="notification_running_noauth">运行中（无认证）· %1$s</string>
+    <string name="notification_starting">正在启动 webscreen…</string>
+    <string name="notification_stopping">正在停止 webscreen…</string>
+    <string name="notification_stopped">已停止</string>
+    <string name="notification_channel">WebScreen 服务</string>
+    <string name="notification_channel_desc">保持 webscreen 服务器在后台运行</string>
+    <string name="action_stop_service">停止</string>
+    <string name="action_restart_service">重启</string>
+
+    <!-- Toolbar menus -->
+    <string name="action_settings">设置</string>
+    <string name="action_logs">日志</string>
 </resources>
