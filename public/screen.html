@@ -35,13 +35,13 @@
 <body class="screen-page">
     <div class="wb" id="wb">
         <!-- ------------------------------------------------ floating control menu -->
+        <button class="wb-fab" id="wbFab" type="button" aria-expanded="false" aria-controls="wbFabMenu"
+            aria-label="控制菜单">
+            <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-more"></use>
+            </svg>
+        </button>
         <aside class="wb-fabmenu" id="wbFabMenu" aria-hidden="true" aria-label="控制菜单">
-            <button class="wb-fabmenu__fab" id="wbFabToggle" type="button" aria-expanded="false"
-                aria-label="控制菜单">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-more"></use>
-                </svg>
-            </button>
             <div class="wb-fabmenu__content" id="wbFabContent">
             <div class="wb-fabmenu__head">
                 <div class="wb-fabmenu__titlewrap">
@@ -223,8 +223,6 @@
 
         </div>
 
-
-    </div>
 
     <!-- ------------------------------------------------------------- advanced drawer -->
     <div class="drawer-backdrop" id="drawerBackdrop"></div>
@@ -501,6 +499,9 @@
             </div>
         </div>
     </aside>
+    </div>
+
+
 </body>
 
 </html>

@@ -60,6 +60,28 @@
 
   let initialized = false;
   let enabled = false;
+  // When the device is captured in Root mode the scrcpy server runs as uid 1000
+  // and cannot open /dev/uhid, so the HID path is unavailable. The virtual
+  // keyboard then falls back to scrcpy key-event injection (letters/digits/
+  // navigation work; modifier combos are limited).
+  let fallbackMode = false;
+  const fallbackDown = new Set();
+  const HID_TO_KEYCODE = (function () {
+    const m = {};
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    for (let i = 0; i < letters.length; i++) m[0x04 + i] = 29 + i;
+    const digits = '1234567890';
+    for (let i = 0; i < digits.length; i++) m[0x1e + i] = i === 9 ? 7 : 8 + i;
+    Object.assign(m, {
+      0x28: 66, 0x29: 111, 0x2a: 67, 0x2b: 61, 0x2c: 62,
+      0x2d: 69, 0x2e: 70, 0x2f: 71, 0x30: 72, 0x31: 73,
+      0x33: 74, 0x34: 75, 0x35: 68, 0x36: 55, 0x37: 56, 0x38: 76,
+      0x4c: 112, 0x4a: 122,
+      0x4f: 22, 0x50: 21, 0x51: 20, 0x52: 19
+    });
+    for (let i = 0; i < 12; i++) m[0x3a + i] = 131 + i;
+    return m;
+  })();
   let active = false;
   let created = false;
   let boundChannel = null;
@@ -74,6 +96,7 @@
   }
 
   function ensureDevice() {
+    if (fallbackMode) return true;
     // Remote (WebSocket transport) sessions have no data channel; the create
     // packet can travel over the signalling socket instead.
     if (!(P.transportOpen ? P.transportOpen() : !!P.orderedChannel())) return false;
@@ -90,6 +113,21 @@
   }
 
   function report() {
+    if (fallbackMode) {
+      // Key-injection fallback: diff the pressed set and emit DOWN/UP events.
+      const wanted = new Set();
+      pressedKeys.forEach(function (hid) {
+        const kc = HID_TO_KEYCODE[hid];
+        if (kc !== undefined) wanted.add(kc);
+      });
+      wanted.forEach(function (kc) {
+        if (!fallbackDown.has(kc)) { P.sendOrdered(P.keyPacket(P.ACTION.DOWN, kc)); fallbackDown.add(kc); }
+      });
+      fallbackDown.forEach(function (kc) {
+        if (!wanted.has(kc)) { P.sendOrdered(P.keyPacket(P.ACTION.UP, kc)); fallbackDown.delete(kc); }
+      });
+      return;
+    }
     if (!created) return;
     const keys = Array.from(pressedKeys).slice(0, 6);
     const bytes = new Uint8Array(8);
@@ -101,10 +139,27 @@
   function sendKey(hid, down) {
     if (!canSend()) return;
     if (down) pressedKeys.add(hid); else pressedKeys.delete(hid);
+    if (fallbackMode) {
+      const kc = HID_TO_KEYCODE[hid];
+      if (kc) P.sendOrdered(P.keyPacket(down ? P.ACTION.DOWN : P.ACTION.UP, kc));
+      if (down) fallbackDown.add(kc); else if (kc) fallbackDown.delete(kc);
+      return;
+    }
     report();
   }
 
   function releaseAll() {
+    if (fallbackMode) {
+      fallbackDown.forEach(function (kc) { P.sendOrdered(P.keyPacket(P.ACTION.UP, kc)); });
+      fallbackDown.clear();
+      pressedKeys.clear();
+      vkHeld.clear();
+      vkRepeatTimers.forEach(function (t) { clearTimeout(t); });
+      vkRepeatTimers.clear();
+      document.querySelectorAll('#virtual-keyboard .vk-key.vk-locked, #virtual-keyboard .vk-key.vk-down')
+        .forEach(function (el) { el.classList.remove('vk-locked', 'vk-down'); });
+      return;
+    }
     if (pressedKeys.size || modifiers) {
       pressedKeys.clear();
       modifiers = 0;
@@ -162,6 +217,12 @@
 
   function enable() {
     if (!canSend()) return false;
+    if (fallbackMode) {
+      active = true;
+      window.uhidKeyboardEnabled = false; // no HID reports
+      if (btn) { btn.classList.add('is-active'); btn.setAttribute('aria-pressed', 'true'); }
+      return true;
+    }
     if (!ensureDevice()) { window.WSToast(i18n.t('conn_closed'), 'warning'); return false; }
     active = true;
     window.uhidKeyboardEnabled = true;
@@ -171,6 +232,15 @@
 
   function disable() {
     releaseAll();
+    if (fallbackMode) {
+      created = false;
+      boundChannel = null;
+      active = false;
+      window.uhidKeyboardEnabled = false;
+      if (btn) { btn.classList.remove('is-active'); btn.setAttribute('aria-pressed', 'false'); }
+      hideVirtualKeyboard();
+      return;
+    }
     if (created) P.sendOrdered(P.uhidDestroyPacket(UHID_ID));
     created = false;
     boundChannel = null;
@@ -399,7 +469,7 @@
 
   function mountPanel() {
     buildPanel();
-    const host = document.fullscreenElement || document.body;
+    const host = document.getElementById('wb') || document.fullscreenElement || document.body;
     if (vkRoot.parentNode !== host) host.appendChild(vkRoot);
   }
 
@@ -479,7 +549,7 @@
     mountPanel();
     vkRoot.classList.add('vk-visible');
     if (vkBtn) vkBtn.classList.add('is-active');
-    window.WSToast(i18n.t('virtual_keyboard') + ' — ' + i18n.t('uhid_keyboard'), 'info');
+    window.WSToast(i18n.t('virtual_keyboard') + ' — ' + (fallbackMode ? i18n.t('vk_fallback_hint') : i18n.t('uhid_keyboard')), 'info');
   }
 
   function hideVirtualKeyboard() {
@@ -497,16 +567,19 @@
   function init(options) {
     if (initialized) return;
     initialized = true;
-    enabled = !!(options && options.canControl !== false && options.canUhid !== false);
+    const controlAvailable = !!(options && options.canControl !== false);
+    const uhidAvailable = !!(options && options.canUhid !== false);
+    fallbackMode = controlAvailable && !uhidAvailable;
+    enabled = controlAvailable;
     btn = document.getElementById('btnUhidKeyboard') || document.getElementById('uhidKeyboardToggleBtn');
     vkBtn = document.getElementById('btnVirtualKeyboard');
     if (btn) {
       btn.addEventListener('click', toggleKeyboard);
-      if (!enabled) btn.classList.add('hidden');
+      if (!uhidAvailable) btn.classList.add('hidden');
     }
     if (vkBtn) {
       vkBtn.addEventListener('click', toggleVirtualKeyboard);
-      if (!enabled) vkBtn.classList.add('hidden');
+      if (!controlAvailable) vkBtn.classList.add('hidden');
     }
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);

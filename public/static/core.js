@@ -142,7 +142,9 @@
     defaultFps: '60',
     defaultCodec: 'h264',
     defaultAudio: true,
-    transport: 'auto'
+    transport: 'auto',
+    fabSide: 'right',
+    fabTopPct: 0.5
   };
   function getSettings() {
     const stored = storeGet('settings', {});

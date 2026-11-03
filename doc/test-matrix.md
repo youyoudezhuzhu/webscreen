@@ -77,6 +77,9 @@
 | 传输三档模式（1.4.9） | ✅ 已验证（真实 Chrome + 真机） | 同链路/分离在 WebRTC 与 WS 回退下均出画面；分离 WS 回退音频解码 506 帧、缓冲 0.35s；无音频模式无音轨且服务端 audio=false |
 | WS 远程音频（1.4.9） | ✅ 已验证 | WS 回退时 Opus 经 WebCodecs 解码播放（441~506 帧/13s，AudioContext running） |
 | 自动默认策略（1.4.9） | ✅ 已验证 | 局域网直连→WebRTC 有音轨；FN Connect HTTPS→WebRTC 优先/失败回退 WS（音频缓冲 0.35s）；无 capture_mode 配置且有 Root→`capture mode auto` 用 su 1000 特权采集 |
+| 球/菜单互斥 + 可拖动（1.4.10） | ✅ 已验证（真实 Chrome） | 展开后球 `visibility:hidden`、菜单在球原位置展开；收起中球仍隐藏、菜单缩小；结束后球恢复；拖动球松手吸附最近左右边缘，位置写入 settings（fabSide/fabTopPct），菜单跟随球所在侧 |
+| 悬浮菜单动画（1.4.10） | ✅ 已验证 | transitionProperty 仅 `transform, opacity, border-radius`（无 width/height 重排）；展开/收起使用合成动画 |
+| 全屏高级抽屉/键盘（1.4.10） | ✅ 已验证（真实 Chrome + 真机） | 全屏下点「高级」抽屉可见（z-index 320、位于 `#wb` 内）；虚拟键盘在全屏可见（z-index 340、位于 `#wb` 内）；Root 采集（CanUHID=false）时键盘按钮不隐藏，自动按键注入，实测单键产生 down+up 两个事件 |
 | 前端：触屏/物理键盘的实际手感、坐标映射真人操作、虚拟键盘组合键语义 | ❌ 未验证 | 需人工在真机浏览器逐项操作确认 |
 | 前端：文件上传/重命名/删除/APK 安装的实际写操作 | ⚠️ 部分验证 | 只读验证了真实 `/sdcard` 列表；写操作有二次确认与后端错误透出，未实际执行 |
 | 设置页关闭 PIN 的二次确认交互 | ❌ 未验证 | 属前端交互（后端接口已由 #8 覆盖） |

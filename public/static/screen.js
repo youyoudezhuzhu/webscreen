@@ -51,7 +51,7 @@
 
   function cacheDom() {
     [
-      'wb', 'wbFabMenu', 'wbFabToggle', 'wbFabContent', 'wbFabClose', 'deviceName', 'deviceSub', 'connChip', 'connDot', 'connText',
+      'wb', 'wbFab', 'wbFabMenu', 'wbFabContent', 'wbFabClose', 'deviceName', 'deviceSub', 'connChip', 'connDot', 'connText',
       'latencyChip', 'latencyText', 'qualityChip', 'qualityText', 'controlChip',
       'controlChipText', 'btnRetry', 'stage', 'stageViewport',
       'remoteVideo', 'remoteAudio', 'stagePlaceholder', 'placeholderSpinner', 'placeholderTitle',
@@ -698,6 +698,48 @@
 
   /* -------------------------------------------------------------- drawer */
   /* ------------------------------------------------ floating control menu */
+  function clampFabTop(top) {
+    return Math.max(56, Math.min((window.innerHeight || 600) - 56, top));
+  }
+
+  function applyFabPosition() {
+    if (!dom.wbFab) return;
+    const s = state.settings || {};
+    const side = s.fabSide === 'left' ? 'left' : 'right';
+    const pct = (typeof s.fabTopPct === 'number' && s.fabTopPct > 0) ? s.fabTopPct : 0.5;
+    const top = clampFabTop(Math.round((window.innerHeight || 600) * pct));
+    dom.wbFab.style.top = top + 'px';
+    dom.wbFab.style.transform = 'translateY(-50%)';
+    if (side === 'right') {
+      dom.wbFab.style.right = '10px';
+      dom.wbFab.style.left = 'auto';
+    } else {
+      dom.wbFab.style.left = '10px';
+      dom.wbFab.style.right = 'auto';
+    }
+  }
+
+  function positionFabMenu() {
+    const panel = dom.wbFabMenu;
+    if (!panel || !dom.wbFab) return;
+    const fab = dom.wbFab.getBoundingClientRect();
+    const side = fab.left < (window.innerWidth || 800) / 2 ? 'left' : 'right';
+    panel.classList.toggle('align-left', side === 'left');
+    // The circle is hidden while the menu is open, so the panel expands from
+    // the circle's own position ("the circle becomes the panel").
+    const edge = 10;
+    if (side === 'right') {
+      panel.style.right = edge + 'px';
+      panel.style.left = 'auto';
+    } else {
+      panel.style.left = edge + 'px';
+      panel.style.right = 'auto';
+    }
+    const h = panel.offsetHeight || Math.min((window.innerHeight || 800) * 0.88, 620);
+    const top = Math.max(8, Math.min((window.innerHeight || 800) - h - 8, Math.round(fab.top + fab.height / 2 - h / 2)));
+    panel.style.top = top + 'px';
+  }
+
   function openFabMenu() {
     const menu = dom.wbFabMenu;
     if (!menu || menu.classList.contains('is-open')) return;
@@ -705,43 +747,87 @@
       if (fsControlsTimer) { clearTimeout(fsControlsTimer); fsControlsTimer = null; }
       dom.wb.classList.add('fs-controls-visible');
     }
-    // Morph: apply the open width first, measure the panel content, then grow
-    // the circle's width/height/border-radius into the panel.
+    if (dom.wb) {
+      dom.wb.classList.remove('fab-menu-closing');
+      dom.wb.classList.add('fab-menu-open');
+    }
     menu.classList.add('is-open');
-    const target = Math.min(
-      Math.round((dom.wbFabContent ? dom.wbFabContent.scrollHeight : 0) + 20),
-      Math.round(window.innerHeight * 0.88)
-    );
-    menu.style.height = menu.getBoundingClientRect().height + 'px';
-    void menu.offsetHeight;
-    requestAnimationFrame(function () {
-      if (menu.classList.contains('is-open')) menu.style.height = target + 'px';
-    });
-    setTimeout(function () {
-      if (menu.classList.contains('is-open')) menu.style.height = 'auto';
-    }, 300);
     menu.setAttribute('aria-hidden', 'false');
-    if (dom.wbFabToggle) dom.wbFabToggle.setAttribute('aria-expanded', 'true');
+    if (dom.wbFab) dom.wbFab.setAttribute('aria-expanded', 'true');
+    // Position after the class flip so the panel has its real size.
+    positionFabMenu();
   }
+
+  let fabCloseTimer = null;
   function closeFabMenu() {
     const menu = dom.wbFabMenu;
     if (!menu) return;
     const wasOpen = menu.classList.contains('is-open');
-    const h = menu.getBoundingClientRect().height;
-    menu.style.height = h + 'px';
-    void menu.offsetHeight;
+    if (!wasOpen) return;
     menu.classList.remove('is-open');
-    menu.style.height = '48px';
-    setTimeout(function () {
-      if (!menu.classList.contains('is-open')) menu.style.height = '';
-    }, 300);
     menu.setAttribute('aria-hidden', 'true');
-    if (dom.wbFabToggle) dom.wbFabToggle.setAttribute('aria-expanded', 'false');
+    if (dom.wbFab) dom.wbFab.setAttribute('aria-expanded', 'false');
+    // Keep the circle hidden until the panel has shrunk back, so the two are
+    // never visible at the same time.
+    if (dom.wb) {
+      dom.wb.classList.remove('fab-menu-open');
+      dom.wb.classList.add('fab-menu-closing');
+      if (fabCloseTimer) clearTimeout(fabCloseTimer);
+      fabCloseTimer = setTimeout(function () {
+        dom.wb.classList.remove('fab-menu-closing');
+        fabCloseTimer = null;
+      }, 220);
+    }
     if (state.fullscreen && wasOpen) showFsControls();
   }
+
   function toggleFabMenu() {
     if (!dom.wbFabMenu) return;
     if (dom.wbFabMenu.classList.contains('is-open')) closeFabMenu(); else openFabMenu();
+  }
+
+  function setupFabDrag() {
+    if (!dom.wbFab) return;
+    let drag = null;
+    dom.wbFab.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      drag = { x: ev.clientX, y: ev.clientY, moved: false };
+      dom.wbFab.classList.add('is-dragging');
+      closeFabMenu();
+      try { dom.wbFab.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+    });
+    dom.wbFab.addEventListener('pointermove', function (ev) {
+      if (!drag) return;
+      const dx = ev.clientX - drag.x;
+      const dy = ev.clientY - drag.y;
+      if (!drag.moved && Math.sqrt(dx * dx + dy * dy) > 6) drag.moved = true;
+      if (!drag.moved) return;
+      dom.wbFab.style.top = clampFabTop(ev.clientY) + 'px';
+    });
+    dom.wbFab.addEventListener('pointerup', function (ev) {
+      if (!drag) return;
+      const moved = drag.moved;
+      drag = null;
+      dom.wbFab.classList.remove('is-dragging');
+      if (!moved) { toggleFabMenu(); return; }
+      // Snap to the nearest vertical edge and remember the position.
+      const side = ev.clientX < (window.innerWidth || 800) / 2 ? 'left' : 'right';
+      const top = clampFabTop(ev.clientY);
+      state.settings = WS.settings.set({ fabSide: side, fabTopPct: top / (window.innerHeight || 600) });
+      applyFabPosition();
+    });
+    dom.wbFab.addEventListener('pointercancel', function () {
+      drag = null;
+      dom.wbFab.classList.remove('is-dragging');
+    });
+    // Keyboard/AT activation (pointer taps are handled above).
+    dom.wbFab.addEventListener('click', function (ev) {
+      if (ev.detail === 0) toggleFabMenu();
+    });
+    window.addEventListener('resize', function () {
+      applyFabPosition();
+      if (dom.wbFabMenu && dom.wbFabMenu.classList.contains('is-open')) positionFabMenu();
+    });
   }
 
   function openDrawer() {
@@ -1154,7 +1240,7 @@
     dom.btnRetry.addEventListener('click', function () { if (session) session.retryNow(); });
     dom.btnFullscreenBottom.addEventListener('click', toggleFullscreen);
     dom.btnDrawerBottom.addEventListener('click', toggleDrawer);
-    if (dom.wbFabToggle) dom.wbFabToggle.addEventListener('click', toggleFabMenu);
+    setupFabDrag();
     if (dom.stage) {
       dom.stage.addEventListener('click', function (ev) {
         if (!state.fullscreen) return;
@@ -1174,7 +1260,7 @@
       // unobstructed again (scrolling does not reach here thanks to tap guard)
       document.addEventListener('click', function (ev) {
         if (!dom.wbFabMenu.classList.contains('is-open')) return;
-        if (dom.wbFabMenu.contains(ev.target)) return;
+        if (dom.wbFabMenu.contains(ev.target) || (dom.wbFab && dom.wbFab.contains(ev.target))) return;
         closeFabMenu();
       }, true);
       document.addEventListener('keydown', function (ev) {
