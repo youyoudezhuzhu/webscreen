@@ -84,8 +84,17 @@ func Default(staticFS fs.FS) *WebMaster {
 func (wm *WebMaster) Health() *healthRegistry { return wm.health }
 
 func (wm *WebMaster) setRouter() {
-	// gin.SetMode(gin.ReleaseMode)
-	r := gin.Default()
+	// Release mode by default: gin's debug mode prints every route and logs
+	// every request. On a NAS that polls /api/status every few seconds this
+	// fills the log file and burns CPU for no diagnostic value.
+	if isTruthy(os.Getenv("webscreen_debug")) {
+		gin.SetMode(gin.DebugMode)
+	} else {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(accessLogger())
 
 	// Do NOT trust X-Forwarded-For from arbitrary clients: the PIN lockout is
 	// keyed by client IP, so a spoofable XFF would let an attacker rotate the
@@ -318,6 +327,26 @@ func allowedOrigin(r *http.Request) bool {
 		return false
 	}
 	return strings.EqualFold(u.Host, r.Host)
+}
+
+// accessLogger records only what an operator actually needs: failed requests and
+// slow ones. Successful health probes, status polling and static assets are
+// skipped so a long-running deployment does not fill its log with noise.
+func accessLogger() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		start := time.Now()
+		c.Next()
+		if path == "/healthz" || path == "/api/status" || path == "/api/diagnostics" ||
+			strings.HasPrefix(path, "/static/") {
+			return
+		}
+		latency := time.Since(start)
+		status := c.Writer.Status()
+		if status >= http.StatusBadRequest || latency > 2*time.Second {
+			log.Printf("[http] %s %s -> %d (%s)", c.Request.Method, path, status, latency)
+		}
+	}
 }
 
 // trustedProxies parses webscreen_trusted_proxies into a CIDR list. The default

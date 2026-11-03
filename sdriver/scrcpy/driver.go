@@ -495,8 +495,12 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 		}
 		da.controlConn = conn
 		da.capabilities.CanControl = true
-		da.capabilities.CanUHID = true
 		da.capabilities.CanClipboard = true
+		// Do not claim UHID support unconditionally: when /dev/uhid is missing
+		// or not accessible, the scrcpy server's controller throws a fatal
+		// error on the first UHID message and the whole stream dies. Probing
+		// lets the UI disable those buttons instead.
+		da.capabilities.CanUHID = da.detectUHID()
 		log.Println("Scrcpy Control Connection Established")
 	}
 
@@ -576,11 +580,22 @@ func (da *ScrcpyDriver) AudioAlive() bool {
 }
 
 // newSCID returns an 8 character hexadecimal scrcpy session id.
+//
+// The value MUST fit in a signed 32-bit integer: the scrcpy server parses it
+// with Java's Integer.parseInt(scid, 16), which throws NumberFormatException
+// for anything >= 0x80000000. A fully random 32-bit value therefore failed
+// ~50% of the time ("For input string: df2557ab"), which showed up as
+// intermittent "cannot connect / slow first frame" because driver creation
+// retries. Masking the high bit keeps the range at [0, 0x7fffffff].
 func newSCID() string {
 	var b [4]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		// Extremely unlikely; still avoid a constant so sessions cannot collide.
-		return hex.EncodeToString([]byte{byte(time.Now().UnixNano()), 0x5c, 0x1d, 0x01})
+		b = [4]byte{byte(time.Now().UnixNano()), 0x5c, 0x1d, 0x01}
+	}
+	b[0] &= 0x7f
+	if b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0 {
+		b[3] = 1
 	}
 	return hex.EncodeToString(b[:])
 }
@@ -595,6 +610,21 @@ func allocateLocalPort() (string, error) {
 	port := l.Addr().(*net.TCPAddr).Port
 	_ = l.Close()
 	return strconv.Itoa(port), nil
+}
+
+// detectUHID reports whether virtual input devices can actually be created.
+func (da *ScrcpyDriver) detectUHID() bool {
+	if da.localMode {
+		if _, err := os.Stat("/dev/uhid"); err != nil {
+			log.Printf("[scrcpy] UHID unavailable: %v", err)
+			return false
+		}
+		return true
+	}
+	if da.adbClient == nil {
+		return false
+	}
+	return da.adbClient.HasUHID()
 }
 
 func (da *ScrcpyDriver) ShowDeviceInfo() {

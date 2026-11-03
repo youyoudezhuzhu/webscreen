@@ -93,6 +93,14 @@ func (c *ADBClient) adb(args ...string) error {
 	return ExecADB(c.ctx, append([]string{"-s", c.deviceSerial}, args...)...)
 }
 
+// HasUHID reports whether the device exposes /dev/uhid.
+//
+// `test -e` exits non-zero when the node is missing, which ExecADB surfaces as
+// an error, so a successful call means UHID is usable.
+func (c *ADBClient) HasUHID() bool {
+	return c.adb("shell", "test", "-e", "/dev/uhid") == nil
+}
+
 func (c *ADBClient) SupportOpusAudio() bool {
 	// 1. 构造 shell 命令
 	cmdStr := "grep -i 'opus.encoder' " +

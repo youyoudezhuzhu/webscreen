@@ -822,6 +822,13 @@ func (sub *Subscriber) setDataChannelCallback(callback func([]byte) error) {
 
 func (manager *WebRTCManager) setCleanup(target *Subscriber, deviceIdentifier string, receiptNo uint32) {
 	pc := target.PeerConnection
+
+	// Seed the current state: the callbacks below are registered only after ICE
+	// has already connected, so without this the diagnostics page reported
+	// "new" for a perfectly working session.
+	target.connState.Store(pc.ConnectionState().String())
+	target.iceState.Store(pc.ICEConnectionState().String())
+
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		log.Printf("PeerConnection state changed: %s\n", state.String())
 		if b := manager.broadcasterFor(deviceIdentifier); b != nil {
