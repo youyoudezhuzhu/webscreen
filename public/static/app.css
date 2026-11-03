@@ -3240,3 +3240,21 @@ body.input-locked .wb-actionbar::after {
   visibility: hidden !important;
   pointer-events: none !important;
 }
+
+/* Fullscreen: only an *open* menu may be visible. The closed panel keeps its
+   layout for positioning but must stay invisible (previously
+   .fs-controls-visible forced it to opacity:1 -> blank rounded rectangle). */
+.wb.is-player-fullscreen .wb-fabmenu:not(.is-open) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Let the panel use the full viewport height so all buttons fit on phones. */
+.wb-fabmenu { max-height: calc(100dvh - 16px); }
+
+/* The old fullscreen rules re-applied translateY(-50%) to the already
+   top-positioned panel, pushing its header above the viewport in fullscreen.
+   Keep only the base scale/origin transforms here. */
+.wb.is-player-fullscreen .wb-fabmenu { transform: scale(0.55); }
+.wb.is-player-fullscreen .wb-fabmenu.is-open { opacity: 1; pointer-events: auto; transform: scale(1); }
+.wb.is-player-fullscreen .wb-fabmenu:not(.is-open) { transform: scale(0.55); }
