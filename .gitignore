@@ -2,7 +2,10 @@
 recorder
 adb
 
-test
+# 注意：不要用裸 `test` 忽略规则 —— 它会把仓库里的 test/ 目录（E2E 测试）一起忽略，
+# 导致测试代码无法提交。这里只忽略根目录下编译出来的测试二进制。
+/test.bin
+/webscreen.test
 
 # docker related
 .env

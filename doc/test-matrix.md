@@ -1,0 +1,113 @@
+# WebScreen 回归测试矩阵（18 项）
+
+> 版本：WebScreen 1.4.0 · 测试日期：2026-11-03
+> 测试环境：Linux amd64 · Go 1.27.3 · 真机 Samsung SM-F731U（Android 16，adb serial `R5CW7163HAM`）
+> 依据：`doc/api.md` 接口契约、`doc/audit/*` 已确认的 P0/P1 风险、task-3 测试要求。
+> 图例：
+> - ✅ **已验证（自动化）**：`go test` 可重复执行，属于 CI 门禁。
+> - ✅ **已验证（真机）**：本次在真机 SM-F731U 上实际跑通并记录了输出。
+> - ⚠️ **部分验证**：只验证了其中一层（如 HTTP 层/驱动层），端到端未验证，已注明边界。
+> - ❌ **未验证**：当前环境无法验证（无浏览器 / 需人工操作 / 需 NAS 或 Android 构建环境），**不写成已通过**。
+
+---
+
+## 1. 测试矩阵
+
+| # | 回归项 | 类型 | 状态 | 验证方式 / 命令 | 证据与说明 |
+|---|---|---|---|---|---|
+| 1 | `/healthz` 200 判定：`RUNNING` / `DEGRADED` / `STARTING` / `RECOVERING` | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestHealthzEndpoint\|TestHealthViewStatusMapping' -v` | `webservice/health_test.go`、`webservice/api_test.go` |
+| 2 | `/healthz` 503 判定：`STOPPED` / `STOPPING` / `ERROR`；且不泄漏设备名/IP/PIN/session | 自动化 | ✅ 已验证（自动化） | 同上 | 响应仅含 status/state/version/uptime/time/mode/home/data_dir |
+| 3 | 统一状态机：迁移记录及 30 条环形上限、组件聚合 `RUNNING↔DEGRADED`、失败计数、错误去重与 100 条环形、恢复计数、audit 环形 | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestHealthRegistry' -v` | `webservice/health_test.go` |
+| 4 | `/api/status` 契约：state/state_since/version/mode/auth_enabled/devices/sessions/pipeline/recovery/components/last_error/warnings | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestStatusEndpointContract\|TestStatusPipelineSummary' -v` | 字段存在性 + 类型 + 取值断言；pipeline 指标用注入的假会话验证 |
+| 5 | `/api/diagnostics` 契约：status/build/runtime/config/devices/pipelines/sessions/errors/transitions/audit_log | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestDiagnosticsEndpointContract' -v` | `runtime.go_version`、`scrcpy_version`、`video_stall_threshold_ms=6000`、client stats 合并均有断言 |
+| 6 | 认证中间件：无 token 401 `{"error":"unauthorized"}`；`Accept: text/html` 302 `/unlock`；Cookie / Bearer 均放行；伪造 token 拒绝；启用 PIN 后**下一条请求**立即生效 | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestAuthMiddleware' -v` | 公开路由 `/healthz`、`/api/auth/info`、`/api/unlock` 不受影响 |
+| 7 | 解锁与爆破防护：错误 PIN `leftTries` 递减、5 次后锁定 + `lockUntil`、锁定期间正确 PIN 也拒绝、按 IP 隔离；认证关闭时 `/api/unlock` 为 no-op success | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestUnlockLockout\|TestUnlockWhenAuthDisabled' -v` | 锁定记录有 mutex 保护（审计 P0-01 回归） |
+| 8 | PIN 管理：`/api/auth/pin` 6 位数字校验、修改、显式关闭 + warning、落盘、`jwt.key` 跨重启稳定、logout 清 Cookie | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestSetPINEndpoint\|TestAuthInfoAndLogout\|TestPINPersistence\|TestJWTPersistence' -v` | 设置页「关闭 PIN 的二次确认」属 UI，未验证（见 #18） |
+| 9 | `/api/session/stats` 404/成功合并、`/api/session/keyframe` | 自动化 + 真机 | ✅ 已验证（自动化 + 真机） | `go test ./webservice -run 'TestSessionStatsEndpoint\|TestSessionKeyframeEndpoint' -v`；E2E 内真实 POST | E2E 中 `rtt=12.5` 成功写回 `/api/diagnostics`；keyframe 返回 `ok=true` |
+| 10 | WebRTC 端到端视频：WS `/screen/ws` 收 `AgentConfig`（`device_port` 必须是字符串）→ answer → ICE → H264 RTP 收流 | 自动化（需真机） | ✅ 已验证（真机） | `WEBScreen_E2E_DEVICE=R5CW7163HAM go test ./test/ -run '^TestWebRTCE2E$' -v -timeout 300s` | 无浏览器 pion 客户端：`RTP video: packets=36 bytes≈41.9KB frames>0 codec=video/H264` |
+| 11 | 音频通道：Opus RTP 收流 | 自动化（需真机） | ✅ 已验证（真机） | 同上 | `audio_packets=6~7 audio_codec=audio/opus` |
+| 12 | pipeline/session 指标：`pipeline.agents>=1`、`video_codec` 非空、`agent.video_frames/video_bytes` 持续增长、`sessions.active>=1`、`connection_state/ice_state` 不再恒为 `new` | 自动化（需真机） | ✅ 已验证（真机） | 同上 | `pipeline={Agents:1 Alive:1 Degraded:0 VideoCodec:map[h264:1] AudioCodec:map[opus:1]}`；`video_frames 3→8`；`connection="connected" ice="connected"` |
+| 13 | 控制权治理 `/api/control/{state,mode,take,release,heartbeat}`：multi/single/readonly、无会话 404、不存在 receipt 409、readonly 下 take 409、force 抢占、owner-only release/heartbeat、`audit_log` 记录 | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestControl' -v` | 服务端强制，不依赖 UI；浏览器实际操作未验证 |
+| 14 | 日志轮转 `utils/logfile.go`：超限后**原地裁剪**、`os.SameFile` inode 不变、裁剪后同 fd 继续追加可见、半行丢弃、重开已存在大文件会计入已有大小、Close 后写入报错 | 自动化 | ✅ 已验证（自动化） | `go test ./utils -run 'TestRotatingFileWriter' -v` | 覆盖修复前「O_WRONLY 导致 rotate 永远失败、日志无限增长」的真实 bug |
+| 15 | scrcpy 回归：`newSCID()` 必须 ≤ `0x7fffffff`（否则 Java `Integer.parseInt(...,16)` 抛 `NumberFormatException`；本次真机实测踩到过）；帧头 12 字节解析 flags/PTS/Size | 自动化 | ✅ 已验证（自动化） | `go test ./sdriver/scrcpy -run 'TestNewSCIDFitsJavaPositiveInt\|TestReadScrcpyFrameHeader' -v` | 20000 次生成断言 8 位小写 hex 且 ≤ `0x7fffffff`，并断言保持随机性 |
+| 16 | WebSocket Origin 校验：同源允许、跨源拒绝（防 CSWSH）、无 Origin（非浏览器客户端）允许、`webscreen_allow_any_origin=1` 还原宽松行为；`webscreen_trusted_proxies` 默认不信任 | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestAllowedOrigin\|TestTrustedProxiesParsing' -v` | 审计 P0-02 回归 |
+| 17 | 设备操作 API（key/rotate/volume/screenshot/screen-state/info）与文件管理（list/upload/download/rename/delete/install-apk）：参数校验、路径规范化/越界与符号链接逃逸拒绝、按设备归属校验 | 自动化（fake device backend） | ⚠️ 部分验证 | `go test ./webservice -run 'TestDeviceOps\|TestFileManager' -v` | 由 backend-ops 的 `webservice/apiDeviceOps_test.go`、`apiFiles_test.go` 覆盖 HTTP/校验层；**真机上按键/旋转/截图实际生效未验证**（见 #18） |
+| 18 | 人工 / 环境相关回归清单 | 需真机 / 需人工 | 混合（逐项列出） | 见下方子项 | 只把实际验证过的写成已验证 |
+
+### #18 子项明细（不伪造）
+
+| 子项 | 状态 | 证据 / 说明 |
+|---|---|---|
+| 虚拟显示 `new_display`（`new_display=1280x720/320`）真机出画面 | ✅ 已验证（真机） | `doc/virtual-display-feasibility.md` §4：服务端日志 `New display: 1280x720/320 (id=5378)`，`video_frames=36 bytes=163182 first_frame=537ms size=1280x720` |
+| 指定应用启动 `start_app` | ✅ 已验证（真机） | 同上：`Starting app "设置" [com.android.settings] on display 5378` |
+| 控制通道 `ACK_CLIPBOARD` 解析 / 不失步 | ✅ 已验证（真机，sdriver 层） | 同上：连续两次 `SET_CLIPBOARD` 后 `GET_CLIPBOARD` 读回文本；**WebRTC DataChannel→设备实际注入**未端到端验证 |
+| 按键 / 旋转 / 截图在真机实际生效 | ❌ 未验证 | API 层已有单元测试（#17），需人工在浏览器或真机上逐项确认 |
+| Android APK：Android 15/16 前台服务（connectedDevice/specialUse）、开机自启 | ❌ 未验证 | 需 Android 真机安装 APK 后人工验证（交付说明中标注） |
+| fnOS FPK：升级/重启链路（升级后新版生效、无残留旧进程） | ❌ 未验证 | 需 NAS（fnOS）环境安装 `.fpk` 后人工验证 |
+| Docker 部署启动（含 PIN 参数） | ❌ 未验证 | 需构建/运行 Docker 镜像验证 |
+| 前端 `/console`、`/screen/:id`、`/unlock`：页面加载、无 CDN 依赖、存储型 XSS、坐标映射、虚拟键盘 | ❌ 未验证 | 本机无浏览器；只能做静态检查与 `curl` 200 检查，未做视觉/交互验证 |
+| 设置页关闭 PIN 的二次确认交互 | ❌ 未验证 | 属前端交互（后端接口已由 #8 覆盖） |
+
+---
+
+## 2. 如何运行
+
+无设备（CI / 日常）：
+
+```bash
+export PATH=/usr/local/go/bin:$PATH
+./scripts/test-all.sh
+# 或分别执行：
+go vet ./...
+go test ./... -count=1
+```
+
+有真机（本环境）：
+
+```bash
+export PATH=/usr/local/go/bin:/opt/android-sdk/platform-tools:$PATH
+WEBScreen_E2E_DEVICE=R5CW7163HAM ./scripts/test-all.sh
+```
+
+- `scripts/test-all.sh` 顺序执行 `go vet`、`go test ./...`（跳过 E2E 以免重复跑），再单独跑 E2E，最后打印 `PASS/FAIL/SKIP` 汇总；任一步失败则退出码非 0。
+- 未设置 `WEBScreen_E2E_DEVICE` 时 E2E 输出 `--- SKIP: TestWebRTCE2E` 并说明原因，**不会伪造通过**。
+- 需要 race 检测时加 `WEBScreen_TEST_RACE=1 ./scripts/test-all.sh`（CI 默认执行 `-race`）。
+
+---
+
+## 3. 最近一次运行结果（2026-11-03 本机）
+
+```
+$ go vet ./...
+（无输出，退出码 0）
+
+$ go test ./... -count=1
+ok   webscreen
+ok   webscreen/sdriver/scrcpy
+ok   webscreen/streamAgent
+ok   webscreen/test
+ok   webscreen/utils
+ok   webscreen/webservice
+
+$ WEBScreen_E2E_DEVICE=R5CW7163HAM go test ./test/ -run '^TestWebRTCE2E$' -v -count=1
+=== RUN   TestWebRTCE2E
+    E2E device: R5CW7163HAM (SM-F731U)
+    webrtc_init: device_identifier=android_R5CW7163HAM_127.0.0.1_0 receipt=0 answer_sdp=5436 bytes
+    webrtc_metainfo: capabilities=map[can_audio:true can_clipboard:true can_control:true can_uhid:true can_video:true ...]
+    RTP video: packets=37 bytes=41919 frames=1 codec=video/H264 audio_packets=6 audio_codec=audio/opus
+    /api/status: state=RUNNING pipeline={Agents:1 Alive:1 Degraded:0 VideoCodec:map[h264:1] AudioCodec:map[opus:1]} sessions={Active:1 Devices:1 MaxPerDev:4}
+    /api/diagnostics: agent.video_frames=9 (first=4) agent.video_bytes=158329 (first=90622)
+    /api/session/stats merged into diagnostics: rtt=12.5 connection="connected" ice="connected"
+--- PASS: TestWebRTCE2E (16.66s)
+```
+
+## 4. CI
+
+新增 `.github/workflows/test.yml`（未改动 `build.yml` / `build-fpk.yml` / `go.yml` 的构建逻辑）：
+
+- `go vet ./...`
+- `go test ./... -count=1 -race -timeout 300s`
+- 单独跑 E2E 客户端；CI 无设备时打印 `SKIP`，退出码 0。
+
+> 本次只在本机验证了等价命令；GitHub Actions 尚未实际触发（本环境无法 push/触发 workflow），
+> 因此 CI 状态标记为「本地等价验证通过，Actions 未运行」，不写成「CI 已绿」。

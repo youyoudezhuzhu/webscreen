@@ -1,0 +1,48 @@
+name: Test
+
+# 补齐「代码能通过 vet / 单测 / race」这一道门禁。
+# 原有 build.yml、build-fpk.yml、go.yml 的构建逻辑保持不变，本 workflow 只读取代码。
+#
+# 真机 E2E 在 CI 上没有设备，会以 SKIP 结束（测试自身打印原因，绝不伪造通过）；
+# 要真跑请在有 adb 设备的机器上执行：
+#   WEBScreen_E2E_DEVICE=<adb serial> go test ./test/ -run '^TestWebRTCE2E$' -v
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-test:
+    name: Go vet + unit/API tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: true
+
+      - name: go vet ./...
+        run: go vet ./...
+
+      - name: go test ./... (race)
+        run: go test ./... -count=1 -race -timeout 300s
+
+      # On CI this prints "--- SKIP: TestWebRTCE2E" and exits 0 by design.
+      # Keeping it as an explicit step makes a future regression that silently
+      # stops compiling the E2E client visible.
+      - name: Real-device E2E client (SKIP expected without WEBScreen_E2E_DEVICE)
+        run: go test ./test/ -run '^TestWebRTCE2E$' -count=1 -v
