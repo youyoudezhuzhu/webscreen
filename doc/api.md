@@ -151,9 +151,11 @@
 | --- | --- | --- |
 | `0x00` | 服务端→浏览器 | 视频帧：`[0x00] + Annex-B H.264`（首帧含 SPS/PPS，后续可能是不带起始码的单 NAL） |
 | `0x01` | 服务端→浏览器 | 控制反馈：`[0x01] + 原始 dataChannel 反馈负载`（剪贴板/文本） |
+| `0x02` | 服务端→浏览器 | 音频帧：`[0x02] + Opus 包`（首包为 OpusHead 配置，浏览器用 WebCodecs 解码后按音频缓冲播放） |
 | — | 浏览器→服务端 | 与 DataChannel 相同的二进制输入事件包；`0x63` 请求关键帧 |
 
-该模式不支持音频（`capabilities.can_audio=false`）。
+音频随同一 WebSocket 传输（`0x02` 帧，Opus）；`capabilities.can_audio` 反映会话是否启用了音频。
+「无音频」传输模式下不发送音频帧。
 
 ### `POST /api/session/keyframe` — 强制关键帧
 

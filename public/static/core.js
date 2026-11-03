@@ -667,6 +667,36 @@
     return err.message || String(err);
   }
 
+  /* ---------------------------------------------------- swipe vs tap guard --
+   * A menu/item must only activate on a real tap. When the finger moves more
+   * than a few pixels (scrolling the floating menu, panning the picture), the
+   * browser may still synthesize a click on touch-end; swallow that click so a
+   * swipe can never press a button.
+   */
+  (function installTapGuard() {
+    let start = null;
+    document.addEventListener('pointerdown', function (ev) {
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      start = { x: ev.clientX, y: ev.clientY, t: Date.now(), id: ev.pointerId };
+    }, true);
+    document.addEventListener('pointercancel', function () { start = null; }, true);
+    document.addEventListener('pointerup', function (ev) {
+      if (!start || ev.pointerId !== start.id) { start = null; return; }
+      const dx = ev.clientX - start.x;
+      const dy = ev.clientY - start.y;
+      const moved = (dx * dx + dy * dy) > 100; // > 10px
+      const held = (Date.now() - start.t) > 700;
+      start = null;
+      if (!moved && !held) return;
+      const suppress = function (clickEv) {
+        clickEv.stopPropagation();
+        if (clickEv.cancelable) clickEv.preventDefault();
+      };
+      document.addEventListener('click', suppress, true);
+      setTimeout(function () { document.removeEventListener('click', suppress, true); }, 220);
+    }, true);
+  })();
+
   window.WS = {
     // DOM
     $: $, $$: $$, el: el, icon: icon, fillIcon: fillIcon, clear: clear, uid: uid,

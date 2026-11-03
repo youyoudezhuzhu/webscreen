@@ -2863,3 +2863,284 @@ body.input-locked .wb-actionbar::after {
   #virtual-keyboard .vk-head { height: 18px; }
   #virtual-keyboard .vk-head__title { font-size: 10px; }
 }
+
+/* ================= Floating control menu (all layouts) ================= */
+.wb { display: block; height: 100dvh; overflow: hidden; }
+.wb-stage { position: absolute; inset: 0; }
+
+.wb-fab {
+  position: fixed;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 76;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(20, 22, 28, 0.82);
+  color: #f2f3f5;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.wb-fab .icon { width: 22px; height: 22px; }
+.wb-fab:hover { background: rgba(32, 36, 46, 0.92); }
+
+.wb-fabmenu {
+  position: fixed;
+  right: 10px;
+  top: 50%;
+  z-index: 75;
+  width: min(216px, 82vw);
+  max-height: min(78dvh, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 22, 28, 0.92);
+  color: #eef0f4;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  transform: translateY(-50%) translateX(calc(100% + 22px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+.wb-fabmenu.is-open {
+  transform: translateY(-50%) translateX(calc(-1 * (48px + 10px)));
+  opacity: 1;
+  pointer-events: auto;
+}
+.wb-fabmenu__head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.wb-fabmenu__titlewrap { display: flex; flex-direction: column; gap: 2px; padding-right: 20px; }
+.wb-fabmenu__title { font-size: 13px; font-weight: 600; }
+.wb-fabmenu__sub { font-size: 10px; color: rgba(255, 255, 255, 0.55); }
+.wb-fabmenu__close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.wb-fabmenu__close:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.wb-fabmenu__head { position: relative; }
+.wb-fabmenu__status { display: flex; flex-wrap: wrap; gap: 4px; }
+.wb-fabmenu__status .wb-chip { background: rgba(255, 255, 255, 0.08); padding: 2px 6px; font-size: 10px; }
+.wb-fabmenu__headactions { display: flex; flex-wrap: wrap; gap: 6px; }
+.wb-fabmenu__headactions .btn { height: 28px; font-size: 11px; }
+
+.wb-fabmenu__body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.wb-fabmenu__body .action-btn {
+  min-width: 0;
+  height: 44px;
+  padding: 0 4px;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 9.5px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e9eaee;
+  touch-action: pan-y;
+}
+.wb-fabmenu__body .action-btn:hover { background: rgba(255, 255, 255, 0.14); }
+.wb-fabmenu__body .action-btn .icon { width: 18px; height: 18px; }
+
+.wb-fabmenu__zoom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding-top: 2px;
+}
+.wb-fabmenu__zoom .btn { height: 30px; min-width: 30px; padding: 0 6px; font-size: 11px; }
+.wb-fabmenu__zoom .icon { width: 15px; height: 15px; }
+
+.wb-fabmenu .stage-hud {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 2px;
+  opacity: 1;
+  pointer-events: auto;
+}
+.wb-fabmenu .stage-hud:not(.is-visible) { display: none; }
+.wb-fabmenu .stage-hud .wb-chip { background: rgba(255, 255, 255, 0.08); font-size: 10px; padding: 2px 6px; }
+
+/* compact menu on small screens but the same layout in portrait/landscape */
+@media (max-width: 767px) {
+  .wb-fabmenu { width: min(200px, 84vw); max-height: 74dvh; }
+}
+
+/* ---------- Player-like fullscreen (no chrome until tapping the picture) ---------- */
+.wb.is-player-fullscreen .wb-fab {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0.9);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.wb.is-player-fullscreen.fs-controls-visible .wb-fab {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+.wb.is-player-fullscreen:not(.fs-controls-visible) .wb-fabmenu {
+  opacity: 0;
+  pointer-events: none;
+}
+.wb.is-player-fullscreen .wb-stage { background: #000; }
+.wb.is-player-fullscreen #remoteVideo { max-width: 100%; max-height: 100%; }
+.wb.is-player-fullscreen .stage-hud { opacity: 0; }
+
+/* Floating menu must scroll as a whole when the viewport is short */
+.wb-fabmenu { overflow: hidden; max-height: min(88dvh, 640px); }
+.wb-fabmenu__head,
+.wb-fabmenu__zoom,
+.wb-fabmenu .stage-hud { flex: 0 0 auto; }
+.wb-fabmenu__body { flex: 1 1 auto; min-height: 0; }
+
+/* Floating menu: every button uses the same translucent dark surface.
+   (The head actions / zoom used the default light-theme .btn = pure white,
+   which looked out of place inside the dark menu.) */
+.wb-fabmenu .btn,
+.wb-fabmenu .btn--sm,
+.wb-fabmenu .btn--icon {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e9eaee;
+  box-shadow: none;
+}
+.wb-fabmenu .btn:hover,
+.wb-fabmenu .btn--sm:hover,
+.wb-fabmenu .btn--icon:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+.wb-fabmenu .btn--primary {
+  background: rgba(90, 160, 245, 0.3);
+  border-color: rgba(120, 180, 255, 0.45);
+  color: #eaf3ff;
+}
+.wb-fabmenu .btn--primary:hover { background: rgba(90, 160, 245, 0.45); }
+
+/* ================= Morphing floating menu (circle ⇄ panel) =================
+   The circle and the menu are the same element: expanding animates the
+   circle's width/height/border-radius into the panel (the dots disappear),
+   closing shrinks the panel back into the circle. */
+.wb-fabmenu {
+  position: fixed;
+  right: 10px;
+  top: 50%;
+  z-index: 75;
+  display: flex;
+  flex-direction: column;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(20, 22, 28, 0.82);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  color: #eef0f4;
+  overflow: hidden;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%);
+  transition:
+    width 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-radius 0.26s ease,
+    background 0.26s ease,
+    box-shadow 0.26s ease,
+    padding 0.26s ease;
+}
+.wb-fabmenu.is-open {
+  width: min(216px, 82vw);
+  padding: 10px;
+  border-radius: 16px;
+  background: rgba(20, 22, 28, 0.92);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  transform: translateY(-50%);
+}
+.wb-fabmenu__fab {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #f2f3f5;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: opacity 0.12s ease, transform 0.2s ease;
+}
+.wb-fabmenu__fab .icon { width: 22px; height: 22px; }
+.wb-fabmenu.is-open .wb-fabmenu__fab {
+  opacity: 0;
+  transform: scale(0.6);
+  pointer-events: none;
+}
+.wb-fabmenu__content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.wb-fabmenu.is-open .wb-fabmenu__content {
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: 0.08s;
+}
+/* fullscreen: the whole morphing element is chrome too */
+.wb.is-player-fullscreen .wb-fabmenu {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0.9);
+}
+.wb.is-player-fullscreen.fs-controls-visible .wb-fabmenu {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+.wb.is-player-fullscreen:not(.fs-controls-visible) .wb-fabmenu.is-open {
+  opacity: 0;
+  pointer-events: none;
+}

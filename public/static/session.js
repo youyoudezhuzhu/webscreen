@@ -64,6 +64,37 @@
     constructor(options) {
       this.options = options || {};
       this.config = normalizeConfig(this.options.config);
+      // Transport modes (settings → 传输方式):
+      //   linked  : audio + video on the same transport (relay adds a little delay)
+      //   split   : video takes the fastest path, audio is buffered ~350ms apart
+      //   noaudio : video only, lowest latency (WebRTC first, quick WS fallback)
+      // Legacy values from older builds are mapped onto these three.
+      const normalizeMode = function (v) {
+        switch (v) {
+          case 'auto': case 'linked': case 'split': case 'noaudio': return v;
+          case 'lowlatency': return 'noaudio';
+          default: return 'auto';
+        }
+      };
+      const requested = this.options.transport;
+      this.requestedMode = normalizeMode(requested);
+      const gatewayAccess = !!(typeof window.__WS_BASE__ === 'string' && window.__WS_BASE__.indexOf('/app/') === 0);
+      this.gatewayAccess = gatewayAccess;
+      // Default behaviour requested by the operator:
+      //   LAN direct access      -> one link, low latency for BOTH video+audio
+      //   fnOS gateway on HTTPS  -> video first (split), audio buffered ~350ms
+      const remoteGateway = gatewayAccess && location.protocol === 'https:';
+      this.remoteGateway = remoteGateway;
+      this.mode = this.requestedMode === 'auto' ? (remoteGateway ? 'split' : 'linked') : this.requestedMode;
+      // Audio buffering: tiny on the LAN, larger when the picture must stay fast.
+      if (this.mode === 'split') this.audioBufferSec = 0.35;
+      else if (this.requestedMode === 'auto' && !remoteGateway) this.audioBufferSec = 0.05;
+      else this.audioBufferSec = 0.25;
+      this.lowLatencyMode = this.mode === 'noaudio' || this.mode === 'split';
+      if (this.mode === 'noaudio') {
+        this.config.driver_config = Object.assign({}, this.config.driver_config, { audio: 'false' });
+      }
+      this.fastFallback = this.lowLatencyMode || this.gatewayAccess;
       this.video = this.options.video || document.getElementById('remoteVideo');
       this.audioEl = this.options.audio || document.getElementById('remoteAudio');
 
@@ -82,24 +113,15 @@
       this.starting = false;
       this.hasMeta = false;
 
-      // transport: 'webrtc' (default) | 'ws'. In auto mode a failed WebRTC
-      // connection (typical behind the fnOS FN Connect HTTP(S) relay) falls
-      // back to media over the signalling WebSocket + WebCodecs.
-      // Requests below /app/<appname>/ mean the page was loaded through the fnOS
-      // unified gateway (FN Connect): WebRTC media cannot traverse that HTTP(S)
-      // relay, so start with the WebSocket transport instead of waiting for ICE
-      // to fail first.
-      const gatewayAccess = !!(typeof window.__WS_BASE__ === 'string' && window.__WS_BASE__.indexOf('/app/') === 0);
-      const requested = this.options.transport;
-      if (requested === 'websocket' || (requested !== 'webrtc' && gatewayAccess)) {
-        this.initialTransport = 'ws';
-      } else {
-        this.initialTransport = 'webrtc';
-      }
-      this.autoTransport = !requested || requested === 'auto';
+      // Always try WebRTC first: it is the native low-latency path. If ICE
+      // cannot complete (e.g. an HTTP(S)-only relay), the session falls back to
+      // WebSocket media automatically.
+      this.initialTransport = (requested === 'websocket') ? 'ws' : 'webrtc';
+      this.autoTransport = true;
       this.transport = this.initialTransport;
       this.wsFallbackUsed = false;
       this.wsPlayer = null;
+      this.wsAudio = null;
       this._wsPending = [];
       this._hadConnected = false;
 
@@ -224,7 +246,9 @@
         this.pc = pc;
 
         pc.addTransceiver('video', { direction: 'recvonly' });
-        pc.addTransceiver('audio', { direction: 'recvonly' });
+        if (String(this.config.driver_config && this.config.driver_config.audio) !== 'false') {
+          pc.addTransceiver('audio', { direction: 'recvonly' });
+        }
 
         const ordered = pc.createDataChannel('control-ordered', { ordered: true });
         const unordered = pc.createDataChannel('control-unordered', { ordered: false });
@@ -271,7 +295,7 @@
           const check = () => { if (pc.iceGatheringState === 'complete') done(); };
           pc.addEventListener('icegatheringstatechange', check);
           // Bounded: some NATs never emit the final empty candidate.
-          setTimeout(done, ICE_GATHER_TIMEOUT_MS);
+          setTimeout(done, this.fastFallback ? 3000 : ICE_GATHER_TIMEOUT_MS);
         });
         if (this.destroyed || this.pc !== pc) return;
 
@@ -317,7 +341,7 @@
           if (!this._maybeFallbackToWS('webrtc connect timeout')) {
             this._scheduleReconnect(i18n.t('conn_connecting') + ' timeout');
           }
-        }, CONNECT_TIMEOUT_MS);
+        }, this.fastFallback ? 8000 : CONNECT_TIMEOUT_MS);
       } catch (e) {
         if (window.WS) window.WS.addLog('error', 'webrtc', 'connect failed: ' + (e && e.message));
         if (!this._maybeFallbackToWS((e && e.message) || 'webrtc exception')) {
@@ -329,9 +353,16 @@
     }
 
     /* ------------------------------------------------ WebSocket transport */
+    _wsMediaAvailable() {
+      return !!(window.WSVideoPlayer && window.WSVideoPlayer.isSupported && window.WSVideoPlayer.isSupported());
+    }
+
     _maybeFallbackToWS(reason) {
       if (this.transport === 'ws') return false;
       if (!this.autoTransport || this.wsFallbackUsed || this.destroyed) return false;
+      // Without WebCodecs (plain HTTP origin) WebSocket media would just fail;
+      // keep retrying WebRTC instead of switching to an unusable transport.
+      if (!this._wsMediaAvailable()) return false;
       if (this._hadConnected) return false; // it worked before: a transient drop, retry WebRTC
       this.wsFallbackUsed = true;
       this.transport = 'ws';
@@ -355,6 +386,15 @@
       try {
         if (!window.WSVideoPlayer || !window.WSVideoPlayer.isSupported()) {
           this.starting = false;
+          if (this.autoTransport) {
+            // The transport was chosen automatically: fall back to WebRTC
+            // (e.g. LAN over plain HTTP where WebCodecs is unavailable).
+            this.transport = 'webrtc';
+            this.wsFallbackUsed = true;
+            if (window.WS) window.WS.addLog('warning', 'ws-media', 'WebCodecs unavailable, falling back to WebRTC');
+            this._connect();
+            return;
+          }
           this._fail(i18n.t('ws_unsupported'));
           return;
         }
@@ -401,7 +441,7 @@
         this.connectTimer = setTimeout(() => {
           if (this.hasMeta || this.destroyed) return;
           this._scheduleReconnect(i18n.t('ws_media_timeout'));
-        }, CONNECT_TIMEOUT_MS);
+        }, this.fastFallback ? 8000 : CONNECT_TIMEOUT_MS);
       } catch (e) {
         this._scheduleReconnect((e && e.message) || i18n.t('conn_failed'));
       } finally {
@@ -447,13 +487,33 @@
       } else if (tag === 0x01) {
         // Control feedback (clipboard / text message) shares the same socket.
         this._onDataMessage({ data: buf.slice(1) });
+      } else if (tag === 0x02) {
+        // Opus audio: played with a small buffer so video stays low latency.
+        if (!this.wsAudio) this._setupWSAudio();
+        if (this.wsAudio) this.wsAudio.push(buf.slice(1));
       }
+    }
+
+    _setupWSAudio() {
+      if (this.wsAudio) return;
+      if (!window.WSAudioPlayer || !window.WSAudioPlayer.isSupported()) {
+        if (window.WS) window.WS.addLog('warning', 'ws-audio', 'WebCodecs AudioDecoder unavailable; audio disabled');
+        return;
+      }
+      const self = this;
+      this.wsAudio = new window.WSAudioPlayer({
+        bufferSec: this.audioBufferSec,
+        onError: function (m) { if (window.WS) window.WS.addLog('warning', 'ws-audio', m); },
+        onConfigured: function () { if (window.WS) window.WS.addLog('info', 'ws-audio', 'audio decoder ready (~250ms buffer)'); }
+      });
     }
 
     _setupWSPlayer() {
       if (this.wsPlayer) return;
       const self = this;
       this.wsPlayer = new window.WSVideoPlayer(this.video, {
+        lowLatency: this.lowLatencyMode,
+        bufferSec: this.audioBufferSec,
         onSize: function (w, h) {
           if (!w || !h) return;
           self.mediaMeta = Object.assign({}, self.mediaMeta || {}, { width: w, height: h });
@@ -597,8 +657,16 @@
       if (!this.pc) return;
       try {
         this.pc.getReceivers().forEach((receiver) => {
-          if (receiver.track && receiver.track.kind === 'video' && 'jitterBufferTarget' in receiver) {
+          if (!receiver.track) return;
+          // Video: as little jitter buffer as the browser allows.
+          if (receiver.track.kind === 'video' && 'jitterBufferTarget' in receiver) {
             receiver.jitterBufferTarget = this.lowLatency === false ? 250 : 0;
+          }
+          // Audio: deliberately buffered a bit (video first, sound follows).
+          // The user explicitly prefers a slightly delayed soundtrack over
+          // audio stutter on remote/relayed connections.
+          if (receiver.track.kind === 'audio' && 'jitterBufferTarget' in receiver) {
+            receiver.jitterBufferTarget = Math.round((this.audioBufferSec || 0.25) * 1000);
           }
         });
       } catch (e) { /* ignore */ }
@@ -855,6 +923,10 @@
       if (this.wsPlayer) {
         try { this.wsPlayer.destroy(); } catch (e) { /* ignore */ }
         this.wsPlayer = null;
+      }
+      if (this.wsAudio) {
+        try { this.wsAudio.destroy(); } catch (e) { /* ignore */ }
+        this.wsAudio = null;
       }
       this._wsPending = [];
       if (this._transportActive) this._transportActive = null;

@@ -68,10 +68,12 @@ func (wm *WebMaster) handleScreenWSMedia(c *gin.Context, conn *websocket.Conn, c
 	android.GetManager().MarkStreaming(config.DeviceID, true)
 	defer android.GetManager().MarkStreaming(config.DeviceID, false)
 
-	// Audio is not carried over the WebSocket transport yet: hide the audio
-	// controls instead of promising sound that will never arrive.
 	capabilities := agent.Capabilities()
-	capabilities.CanAudio = false
+	// Audio is carried as Opus frames on the same WebSocket (0x02 frames);
+	// the browser buffers it ~250ms while video stays as low as possible.
+	if config.DriverConfig != nil && config.DriverConfig["audio"] == "false" {
+		capabilities.CanAudio = false
+	}
 	log.Printf("[ws-media] serving device %s over WebSocket, capabilities: %+v", deviceIdentifier, capabilities)
 
 	if err := conn.WriteJSON(map[string]any{

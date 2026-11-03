@@ -51,7 +51,7 @@
 
   function cacheDom() {
     [
-      'wb', 'topbar', 'deviceName', 'deviceSub', 'connChip', 'connDot', 'connText',
+      'wb', 'wbFabMenu', 'wbFabToggle', 'wbFabContent', 'wbFabClose', 'deviceName', 'deviceSub', 'connChip', 'connDot', 'connText',
       'latencyChip', 'latencyText', 'qualityChip', 'qualityText', 'controlChip',
       'controlChipText', 'btnRetry', 'stage', 'stageViewport',
       'remoteVideo', 'remoteAudio', 'stagePlaceholder', 'placeholderSpinner', 'placeholderTitle',
@@ -697,7 +697,55 @@
   }
 
   /* -------------------------------------------------------------- drawer */
+  /* ------------------------------------------------ floating control menu */
+  function openFabMenu() {
+    const menu = dom.wbFabMenu;
+    if (!menu || menu.classList.contains('is-open')) return;
+    if (state.fullscreen) {
+      if (fsControlsTimer) { clearTimeout(fsControlsTimer); fsControlsTimer = null; }
+      dom.wb.classList.add('fs-controls-visible');
+    }
+    // Morph: apply the open width first, measure the panel content, then grow
+    // the circle's width/height/border-radius into the panel.
+    menu.classList.add('is-open');
+    const target = Math.min(
+      Math.round((dom.wbFabContent ? dom.wbFabContent.scrollHeight : 0) + 20),
+      Math.round(window.innerHeight * 0.88)
+    );
+    menu.style.height = menu.getBoundingClientRect().height + 'px';
+    void menu.offsetHeight;
+    requestAnimationFrame(function () {
+      if (menu.classList.contains('is-open')) menu.style.height = target + 'px';
+    });
+    setTimeout(function () {
+      if (menu.classList.contains('is-open')) menu.style.height = 'auto';
+    }, 300);
+    menu.setAttribute('aria-hidden', 'false');
+    if (dom.wbFabToggle) dom.wbFabToggle.setAttribute('aria-expanded', 'true');
+  }
+  function closeFabMenu() {
+    const menu = dom.wbFabMenu;
+    if (!menu) return;
+    const wasOpen = menu.classList.contains('is-open');
+    const h = menu.getBoundingClientRect().height;
+    menu.style.height = h + 'px';
+    void menu.offsetHeight;
+    menu.classList.remove('is-open');
+    menu.style.height = '48px';
+    setTimeout(function () {
+      if (!menu.classList.contains('is-open')) menu.style.height = '';
+    }, 300);
+    menu.setAttribute('aria-hidden', 'true');
+    if (dom.wbFabToggle) dom.wbFabToggle.setAttribute('aria-expanded', 'false');
+    if (state.fullscreen && wasOpen) showFsControls();
+  }
+  function toggleFabMenu() {
+    if (!dom.wbFabMenu) return;
+    if (dom.wbFabMenu.classList.contains('is-open')) closeFabMenu(); else openFabMenu();
+  }
+
   function openDrawer() {
+    closeFabMenu();
     dom.drawer.classList.add('is-open');
     dom.drawer.setAttribute('aria-hidden', 'false');
     dom.drawerBackdrop.classList.add('is-open');
@@ -997,8 +1045,35 @@
     }
   }
 
+  let fsControlsTimer = null;
+  function showFsControls() {
+    if (!state.fullscreen) return;
+    dom.wb.classList.add('fs-controls-visible');
+    if (fsControlsTimer) clearTimeout(fsControlsTimer);
+    fsControlsTimer = setTimeout(function () {
+      if (dom.wb.classList.contains('fs-controls-visible')) {
+        closeFabMenu();
+        dom.wb.classList.remove('fs-controls-visible');
+      }
+    }, 3200);
+  }
+  function hideFsControls() {
+    if (fsControlsTimer) { clearTimeout(fsControlsTimer); fsControlsTimer = null; }
+    closeFabMenu();
+    dom.wb.classList.remove('fs-controls-visible');
+  }
+
   function onFullscreenChange() {
     state.fullscreen = !!fullscreenElement();
+    dom.wb.classList.toggle('is-player-fullscreen', state.fullscreen);
+    if (state.fullscreen) {
+      // Player-like: absolutely no chrome until the user taps the picture.
+      if (typeof closeDrawer === 'function') closeDrawer();
+      hideFsControls();
+    } else {
+      hideFsControls();
+      dom.wb.classList.remove('is-player-fullscreen');
+    }
     const label = i18n.t(state.fullscreen ? 'fullscreen_off' : 'fullscreen_on');
     [dom.btnFullscreenBottom].forEach(function (btn) {
       const use = btn.querySelector('use');
@@ -1079,6 +1154,38 @@
     dom.btnRetry.addEventListener('click', function () { if (session) session.retryNow(); });
     dom.btnFullscreenBottom.addEventListener('click', toggleFullscreen);
     dom.btnDrawerBottom.addEventListener('click', toggleDrawer);
+    if (dom.wbFabToggle) dom.wbFabToggle.addEventListener('click', toggleFabMenu);
+    if (dom.stage) {
+      dom.stage.addEventListener('click', function (ev) {
+        if (!state.fullscreen) return;
+        if (ev.target.closest('.wb-fab, .wb-fabmenu, .btn, .stage-placeholder, .conn-overlay')) return;
+        // A tap (not a drag: the global tap guard swallows click after a swipe)
+        // reveals the tiny floating control button for a few seconds.
+        if (dom.wb.classList.contains('fs-controls-visible')) {
+          hideFsControls();
+        } else {
+          showFsControls();
+        }
+      });
+    }
+    if (dom.wbFabClose) dom.wbFabClose.addEventListener('click', closeFabMenu);
+    if (dom.wbFabMenu) {
+      // click outside closes; taps on an action close it so the picture is
+      // unobstructed again (scrolling does not reach here thanks to tap guard)
+      document.addEventListener('click', function (ev) {
+        if (!dom.wbFabMenu.classList.contains('is-open')) return;
+        if (dom.wbFabMenu.contains(ev.target)) return;
+        closeFabMenu();
+      }, true);
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') closeFabMenu();
+      });
+      if (dom.actionbar) {
+        dom.actionbar.addEventListener('click', function (ev) {
+          if (ev.target.closest('.action-btn')) closeFabMenu();
+        });
+      }
+    }
     dom.drawerClose.addEventListener('click', closeDrawer);
     dom.drawerTabSettings.addEventListener('click', function () { switchDrawerTab('settings'); });
     dom.drawerTabFiles.addEventListener('click', function () { switchDrawerTab('files'); });

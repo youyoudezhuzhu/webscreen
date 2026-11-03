@@ -116,6 +116,11 @@ func (manager *WebSocketManager) ensureAgent(deviceIdentifier string, receiptNo 
 		agent.OnVideoFrame = func(data []byte) {
 			manager.BroadcastVideo(deviceIdentifier, data)
 		}
+		// Audio rides the same WebSocket: the browser decodes Opus with
+		// WebCodecs and plays it with a small buffer (video stays low latency).
+		agent.OnAudioFrame = func(data []byte) {
+			manager.BroadcastAudio(deviceIdentifier, data)
+		}
 
 		broadcaster.Agent = agent
 		broadcaster.AgentConfigKey = configKey
@@ -176,7 +181,33 @@ func (manager *WebSocketManager) setCleanup(conn *websocket.Conn, deviceIdentifi
 const (
 	wsFrameVideo    = 0x00
 	wsFrameFeedback = 0x01
+	wsFrameAudio    = 0x02
 )
+
+// BroadcastAudio writes raw Opus frames to all WS subscribers.
+// Frame layout: [0x02][Opus packet] (the first packet may be the OpusHead
+// configuration packet, which the browser uses as codec description).
+func (manager *WebSocketManager) BroadcastAudio(deviceIdentifier string, data []byte) {
+	manager.RLock()
+	broadcaster, exists := manager.broadcasters[deviceIdentifier]
+	manager.RUnlock()
+	if !exists {
+		return
+	}
+	broadcaster.Lock.RLock()
+	for receiptNo, sub := range broadcaster.Subscribers {
+		if sub.Conn == nil {
+			continue
+		}
+		frame := make([]byte, 1+len(data))
+		frame[0] = wsFrameAudio
+		copy(frame[1:], data)
+		if err := sub.Conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+			log.Printf("Failed to write audio to subscriber %d: %v", receiptNo, err)
+		}
+	}
+	broadcaster.Lock.RUnlock()
+}
 
 // BroadcastVideo writes raw video frames to all WS subscribers.
 // Frame layout: [0x00][Annex-B H.264 payload]

@@ -25,6 +25,15 @@
     return err.message || String(err);
   }
   function settings() { return WS.settings.get(); }
+  function normalizeTransportSetting(value) {
+    switch (value) {
+      case 'auto': case 'split': case 'noaudio': case 'linked': return value;
+      case 'lowlatency': return 'noaudio';
+      case 'websocket': case 'webrtc': return 'linked';
+      default: return 'auto';
+    }
+  }
+
   function saveSettings(patch) {
     const next = WS.settings.set(patch);
     state.savedHint = Date.now();
@@ -365,10 +374,15 @@
     }))));
     sec.appendChild(row(i18n.t('transport'), i18n.t('transport_desc'),
       selectInput([
-        { value: 'auto', label: i18n.t('transport_auto') },
-        { value: 'webrtc', label: i18n.t('transport_webrtc') },
-        { value: 'websocket', label: i18n.t('transport_websocket') }
-      ], s.transport || 'auto', function (value) { saveSettings({ transport: value }); })));
+        { value: 'auto', label: i18n.t('transport_auto3') },
+        { value: 'linked', label: i18n.t('transport_linked') },
+        { value: 'split', label: i18n.t('transport_split') },
+        { value: 'noaudio', label: i18n.t('transport_noaudio') }
+      ], normalizeTransportSetting(s.transport), function (value) {
+        saveSettings({ transport: value });
+        const map = { linked: 'transport_linked_desc', split: 'transport_split_desc', noaudio: 'transport_noaudio_desc' };
+        if (window.WSToast) window.WSToast(i18n.t(map[value] || 'transport_linked_desc'), 'info');
+      })));
     sec.appendChild(row(i18n.t('default_codec'), '',
       selectInput([
         { value: 'h264', label: 'H.264' },

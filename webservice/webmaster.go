@@ -502,8 +502,11 @@ func allowedOrigin(r *http.Request) bool {
 			return true
 		}
 		// Some browsers/proxies omit fetch metadata. The gateway already
-		// authenticated the fnOS user, so accept an HTTPS origin in that case.
-		if fetchSite == "" && strings.EqualFold(u.Scheme, "https") {
+		// authenticated the fnOS user, so accept HTTPS origins, plus HTTP
+		// origins that are clearly on the local network (fnOS web UI over
+		// http://<LAN-IP>:5666 or a .local name): a cross-site page is a public
+		// host and stays rejected.
+		if fetchSite == "" && (strings.EqualFold(u.Scheme, "https") || isPrivateOrLocalHost(originHost)) {
 			log.Printf("[ws] allowing WebSocket through fnOS gateway (no fetch metadata): origin=%q", origin)
 			return true
 		}
@@ -596,6 +599,46 @@ func remoteHost(remoteAddr string) string {
 
 // isLocalHost reports whether host refers to this machine: loopback, localhost,
 // the wildcard address, or one of the local interface addresses.
+// isPrivateOrLocalHost reports whether host is obviously on the local network
+// (loopback, RFC1918, IPv6 ULA/link-local, single-label name or .local/.lan).
+// Used only for gateway-forwarded requests that fnOS already authenticated.
+func isPrivateOrLocalHost(host string) bool {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "" {
+		return false
+	}
+	if isLocalHost(host) {
+		return true
+	}
+	if !strings.Contains(host, ".") {
+		return true // "nas", "fnos" ... intranet names
+	}
+	for _, suffix := range []string{".local", ".lan", ".home", ".internal"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip4 := ip.To4(); ip4 != nil {
+			switch {
+			case ip4[0] == 10:
+				return true
+			case ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31:
+				return true
+			case ip4[0] == 192 && ip4[1] == 168:
+				return true
+			case ip4[0] == 169 && ip4[1] == 254:
+				return true
+			}
+		} else {
+			if ip[0]&0xfe == 0xfc || (ip[0] == 0xfe && ip[1]&0xc0 == 0x80) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isLocalHost(host string) bool {
 	host = strings.ToLower(strings.Trim(host, "[]"))
 	if host == "" {

@@ -405,11 +405,15 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 	}
 	da.captureMode = strings.ToLower(strings.TrimSpace(config["capture_mode"]))
 	if da.captureMode == "" {
-		// Backward compatibility with the first experimental parameter name.
+		// Default capture mode is "auto": privileged capture is used when the
+		// device allows it (su 1000 / AID_SYSTEM reachable), otherwise the
+		// standard shell capture path is kept. This matches the operator's
+		// request that rooted devices default to root capture.
+		// Backward compatibility with the first experimental parameter name:
 		if config["secure_capture"] == "true" {
 			da.captureMode = "root"
 		} else {
-			da.captureMode = "standard"
+			da.captureMode = "auto"
 		}
 	}
 	if da.captureMode == "root" || da.captureMode == "auto" {

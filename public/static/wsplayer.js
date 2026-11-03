@@ -207,7 +207,8 @@
 
     // Drop non-key frames while the decoder is far behind (protects latency on
     // slow remote links; the next key frame restores the picture).
-    if (!hasKey && this.decoder.decodeQueueSize > 20) return;
+    const maxQueue = this.opts && this.opts.lowLatency ? 6 : 20;
+    if (!hasKey && this.decoder.decodeQueueSize > maxQueue) return;
 
     const chunks = [];
     for (let i = 0; i < nals.length; i++) {
@@ -252,5 +253,129 @@
     this._started = false;
   };
 
+  /* ------------------------------------------------------------------------
+   WSAudioPlayer — Opus frames received over the WebSocket transport.
+   Video is rendered as soon as it decodes; audio is deliberately scheduled
+   ~250ms ahead so a jittery relay cannot make it stutter (the user asked for
+   "video low latency, sound slightly delayed"). */
+  function WSAudioPlayer(opts) {
+    this.opts = opts || {};
+    this.ctx = null;
+    this.decoder = null;
+    this.configured = false;
+    this.description = null;
+    this.nextTime = 0;
+    this.frames = 0;
+    this.samples = 0;
+    this.bufferSec = (opts && opts.bufferSec) || 0.25;
+    this._ts = 0;
+    this._failed = false;
+  }
+
+  WSAudioPlayer.isSupported = function () {
+    return typeof AudioDecoder !== 'undefined' && typeof AudioContext !== 'undefined';
+  };
+
+  WSAudioPlayer.prototype.start = function () {
+    if (this.ctx) return true;
+    try {
+      this.ctx = new AudioContext({ latencyHint: 'interactive' });
+      if (window.__wsdbg) window.__wsAudioPlayer = this;
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(function () {});
+      return true;
+    } catch (e) {
+      this._fail('AudioContext: ' + (e && e.message));
+      return false;
+    }
+  };
+
+  WSAudioPlayer.prototype._fail = function (msg) {
+    if (this._failed) return;
+    this._failed = true;
+    if (this.opts.onError) this.opts.onError(msg);
+  };
+
+  WSAudioPlayer.prototype._configure = function () {
+    if (this.decoder || this._failed) return;
+    if (typeof AudioDecoder === 'undefined') { this._fail('AudioDecoder unavailable'); return; }
+    const self = this;
+    const make = function (withDescription) {
+      const cfg = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 };
+      if (withDescription && self.description) cfg.description = self.description;
+      const dec = new AudioDecoder({
+        output: function (data) { self._onData(data); },
+        error: function (e) { self._fail('audio decode: ' + (e && e.message)); }
+      });
+      dec.configure(cfg);
+      return dec;
+    };
+    try {
+      this.decoder = make(true);
+    } catch (e) {
+      try { this.decoder = make(false); } catch (e2) { this._fail('audio configure: ' + (e2 && e2.message)); return; }
+    }
+    this.configured = true;
+    if (this.opts.onConfigured) this.opts.onConfigured();
+  };
+
+  WSAudioPlayer.prototype._onData = function (data) {
+    if (!this.ctx) return;
+    try {
+      const ch = data.numberOfChannels;
+      const frames = data.numberOfFrames;
+      const rate = data.sampleRate;
+      const buf = this.ctx.createBuffer(ch, frames, rate);
+      for (let c = 0; c < ch; c++) {
+        const arr = new Float32Array(frames);
+        data.copyTo(arr, { planeIndex: c, format: 'f32-planar' });
+        buf.copyToChannel(arr, c);
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.ctx.destination);
+      const minStart = this.ctx.currentTime + this.bufferSec;
+      const when = Math.max(minStart, this.nextTime || 0);
+      src.start(when);
+      this.nextTime = when + frames / rate;
+      this.frames += 1;
+      this.samples += frames;
+    } catch (e) {
+      this._fail('audio playback: ' + (e && e.message));
+    } finally {
+      try { data.close(); } catch (ignored) { /* ignore */ }
+    }
+  };
+
+  WSAudioPlayer.prototype.push = function (payload) {
+    if (!payload || !payload.byteLength || this._failed) return;
+    const bytes = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
+    // scrcpy sends the OggOpus header as the first audio packet.
+    const isOpusHead = bytes.length >= 8 &&
+      bytes[0] === 0x4f && bytes[1] === 0x70 && bytes[2] === 0x75 && bytes[3] === 0x73 &&
+      bytes[4] === 0x48 && bytes[5] === 0x65 && bytes[6] === 0x61 && bytes[7] === 0x64;
+    if (isOpusHead) {
+      if (!this.description) this.description = payload.slice(0);
+      return;
+    }
+    if (!this.ctx) this.start();
+    if (!this.configured) this._configure();
+    if (!this.decoder || this._failed) return;
+    this._ts += 20000; // 20ms mono/stereo packet clock (metadata only)
+    try {
+      this.decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: this._ts, data: payload }));
+    } catch (e) {
+      this._fail('audio chunk: ' + (e && e.message));
+    }
+  };
+
+  WSAudioPlayer.prototype.destroy = function () {
+    try { if (this.decoder) this.decoder.close(); } catch (e) { /* ignore */ }
+    try { if (this.ctx) this.ctx.close(); } catch (e) { /* ignore */ }
+    this.decoder = null;
+    this.ctx = null;
+    this.configured = false;
+  };
+
   window.WSVideoPlayer = WSVideoPlayer;
+  window.WSAudioPlayer = WSAudioPlayer;
 })();

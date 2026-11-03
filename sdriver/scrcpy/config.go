@@ -156,10 +156,10 @@ func ConfigDescription(opt string) []sdriver.ConfigParamDescription {
 			Name:        "capture_mode",
 			Type:        "string",
 			Required:    false,
-			Default:     "standard",
-			Options:     []string{"standard", "root", "auto"},
+			Default:     "auto",
+			Options:     []string{"auto", "standard", "root"},
 			Badge:       true,
-			Description: "screen capture mode: standard (scrcpy as shell) | root (experimental secure capture, needs ADB root; UHID disabled) | auto (use root only when supported)",
+			Description: "screen capture mode: auto (default: use root when the device supports it, otherwise standard) | standard (scrcpy as shell) | root (forced secure capture, needs ADB root; UHID disabled)",
 		},
 		{
 			Name:        "no_video_codec_options",

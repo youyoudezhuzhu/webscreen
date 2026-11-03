@@ -34,49 +34,162 @@
 
 <body class="screen-page">
     <div class="wb" id="wb">
-        <!-- ---------------------------------------------------------------- top bar -->
-        <header class="wb-topbar" id="topbar">
-            <a class="btn btn--icon btn--subtle" id="btnBackConsole" href="console"
-                data-i18n-title="back_to_devices" aria-label="Back to devices">
-                <svg class="icon icon--18" aria-hidden="true">
-                    <use href="static/icons.svg#i-back"></use>
-                </svg>
-            </a>
-            <div class="wb-title-wrap">
-                <div class="wb-device-name" id="deviceName">WebScreen</div>
-                <div class="wb-device-sub" id="deviceSub"></div>
-            </div>
-            <div class="wb-chips" id="wbChips">
-                <span class="wb-chip wb-chip--state" id="connChip">
-                    <span class="status-dot status-dot--warning status-dot--pulse" id="connDot"></span>
-                    <span id="connText" data-i18n="conn_connecting">正在连接…</span>
-                </span>
-                <span class="wb-chip wb-chip--optional" id="latencyChip" hidden>
-                    <svg class="icon" aria-hidden="true">
-                        <use href="static/icons.svg#i-speed"></use>
-                    </svg>
-                    <span id="latencyText">—</span>
-                </span>
-                <span class="wb-chip wb-chip--optional" id="qualityChip" hidden>
-                    <svg class="icon" aria-hidden="true">
-                        <use href="static/icons.svg#i-resolution"></use>
-                    </svg>
-                    <span id="qualityText">—</span>
-                </span>
-                <span class="wb-chip wb-chip--optional" id="controlChip" hidden>
-                    <svg class="icon" aria-hidden="true">
-                        <use href="static/icons.svg#i-shield"></use>
-                    </svg>
-                    <span id="controlChipText">—</span>
-                </span>
-            </div>
-            <button class="btn btn--sm wb-retry" id="btnRetry" hidden>
+        <!-- ------------------------------------------------ floating control menu -->
+        <aside class="wb-fabmenu" id="wbFabMenu" aria-hidden="true" aria-label="控制菜单">
+            <button class="wb-fabmenu__fab" id="wbFabToggle" type="button" aria-expanded="false"
+                aria-label="控制菜单">
                 <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-reconnect"></use>
+                    <use href="static/icons.svg#i-more"></use>
                 </svg>
-                <span data-i18n="retry_now">立即重试</span>
             </button>
-        </header>
+            <div class="wb-fabmenu__content" id="wbFabContent">
+            <div class="wb-fabmenu__head">
+                <div class="wb-fabmenu__titlewrap">
+                    <span class="wb-fabmenu__title" id="deviceName">WebScreen</span>
+                    <span class="wb-fabmenu__sub" id="deviceSub"></span>
+                </div>
+                <button class="wb-fabmenu__close" type="button" id="wbFabClose" aria-label="关闭">×</button>
+                <div class="wb-fabmenu__status">
+                    <span class="wb-chip wb-chip--state" id="connChip">
+                        <span class="status-dot status-dot--warning status-dot--pulse" id="connDot"></span>
+                        <span id="connText" data-i18n="conn_connecting">正在连接…</span>
+                    </span>
+                    <span class="wb-chip" id="latencyChip" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="static/icons.svg#i-speed"></use></svg>
+                        <span id="latencyText">—</span>
+                    </span>
+                    <span class="wb-chip" id="qualityChip" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="static/icons.svg#i-resolution"></use></svg>
+                        <span id="qualityText">—</span>
+                    </span>
+                    <span class="wb-chip" id="controlChip" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="static/icons.svg#i-shield"></use></svg>
+                        <span id="controlChipText">—</span>
+                    </span>
+                </div>
+                <div class="wb-fabmenu__headactions">
+                    <button class="btn btn--sm" type="button" id="btnRetry" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="static/icons.svg#i-reconnect"></use></svg>
+                        <span data-i18n="retry_now">立即重试</span>
+                    </button>
+                    <a class="btn btn--sm" id="btnBackConsole" href="console" data-i18n="back_to_devices">返回设备中心</a>
+                </div>
+            </div>
+            <div class="wb-fabmenu__body" id="actionbar" role="toolbar" aria-label="Android controls">
+                <button class="action-btn" type="button" data-key-action="back">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-back"></use>
+                </svg>
+                <span data-i18n="key_back">返回</span>
+                </button>
+                <button class="action-btn" type="button" data-key-action="home">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-home"></use>
+                </svg>
+                <span data-i18n="key_home">主页</span>
+                </button>
+                <button class="action-btn" type="button" data-key-action="recents">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-recents"></use>
+                </svg>
+                <span data-i18n="key_recents">多任务</span>
+                </button>
+                <button class="action-btn" type="button" data-key-action="power">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-power"></use>
+                </svg>
+                <span data-i18n="key_power">电源</span>
+                </button>
+                <button class="action-btn" type="button" data-key-action="lock">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-lock"></use>
+                </svg>
+                <span data-i18n="key_lock">锁屏</span>
+                </button>
+                <button class="action-btn" type="button" data-key-action="volume_down">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-volume-down"></use>
+                </svg>
+                <span data-i18n="key_volume_down">音量 −</span>
+                </button>
+                <button class="action-btn" type="button" data-key-action="volume_up">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-volume-up"></use>
+                </svg>
+                <span data-i18n="key_volume_up">音量 +</span>
+                </button>
+                <button class="action-btn" type="button" data-key-action="mute">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-mute"></use>
+                </svg>
+                <span data-i18n="key_mute">静音</span>
+                </button>
+                <button class="action-btn" type="button" id="btnRotate" data-key-action="rotate">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-rotate"></use>
+                </svg>
+                <span data-i18n="key_rotate">旋转</span>
+                </button>
+                <button class="action-btn" type="button" id="btnScreenshot">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-screenshot"></use>
+                </svg>
+                <span data-i18n="key_screenshot">截图</span>
+                </button>
+                <button class="action-btn" type="button" id="btnClipboard">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-clipboard"></use>
+                </svg>
+                <span data-i18n="key_clipboard">剪贴板</span>
+                </button>
+                <button class="action-btn" type="button" id="btnVirtualKeyboard">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-keyboard"></use>
+                </svg>
+                <span data-i18n="key_keyboard">键盘</span>
+                </button>
+                <button class="action-btn" type="button" id="btnFullscreenBottom">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-fullscreen"></use>
+                </svg>
+                <span data-i18n="key_fullscreen">全屏</span>
+                </button>
+                <button class="action-btn" type="button" id="btnDrawerBottom">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-settings"></use>
+                </svg>
+                <span data-i18n="advanced">高级</span>
+                </button>
+            </div>
+            <div class="wb-fabmenu__zoom" id="stageControls">
+                <button class="btn btn--icon btn--sm" id="btnZoomOut" data-i18n-title="zoom_out"
+                aria-label="Zoom out">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-zoom-out"></use>
+                </svg>
+                </button>
+                <button class="btn btn--sm" id="zoomLabel" data-i18n-title="zoom">100%</button>
+                <button class="btn btn--icon btn--sm" id="btnZoomIn" data-i18n-title="zoom_in" aria-label="Zoom in">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-zoom-in"></use>
+                </svg>
+                </button>
+                <button class="btn btn--icon btn--sm" id="btnZoomFit" data-i18n-title="zoom_fit"
+                aria-label="Fit">
+                <svg class="icon" aria-hidden="true">
+                <use href="static/icons.svg#i-fit"></use>
+                </svg>
+                </button>
+            </div>
+            <div class="stage-hud" id="hud">
+                <span class="wb-chip" id="hudFps"><span data-i18n="fps">FPS</span> <span id="hudFpsValue">—</span></span>
+                <span class="wb-chip" id="hudBitrate"><span data-i18n="bitrate">码率</span> <span
+                id="hudBitrateValue">—</span></span>
+                <span class="wb-chip" id="hudRtt"><span data-i18n="rtt">RTT</span> <span id="hudRttValue">—</span></span>
+            </div>
+            </div>
+        </aside>
+
 
         <!-- ------------------------------------------------------------------ stage -->
         <div class="wb-stage" id="stage">
@@ -107,126 +220,10 @@
                 </div>
             </div>
 
-            <div class="stage-hud" id="hud">
-                <span class="wb-chip" id="hudFps"><span data-i18n="fps">FPS</span> <span id="hudFpsValue">—</span></span>
-                <span class="wb-chip" id="hudBitrate"><span data-i18n="bitrate">码率</span> <span
-                        id="hudBitrateValue">—</span></span>
-                <span class="wb-chip" id="hudRtt"><span data-i18n="rtt">RTT</span> <span id="hudRttValue">—</span></span>
-            </div>
 
-            <div class="stage-controls" id="stageControls">
-                <button class="btn btn--icon btn--sm" id="btnZoomOut" data-i18n-title="zoom_out"
-                    aria-label="Zoom out">
-                    <svg class="icon" aria-hidden="true">
-                        <use href="static/icons.svg#i-zoom-out"></use>
-                    </svg>
-                </button>
-                <button class="btn btn--sm" id="zoomLabel" data-i18n-title="zoom">100%</button>
-                <button class="btn btn--icon btn--sm" id="btnZoomIn" data-i18n-title="zoom_in" aria-label="Zoom in">
-                    <svg class="icon" aria-hidden="true">
-                        <use href="static/icons.svg#i-zoom-in"></use>
-                    </svg>
-                </button>
-                <button class="btn btn--icon btn--sm" id="btnZoomFit" data-i18n-title="zoom_fit"
-                    aria-label="Fit">
-                    <svg class="icon" aria-hidden="true">
-                        <use href="static/icons.svg#i-fit"></use>
-                    </svg>
-                </button>
-            </div>
         </div>
 
-        <!-- -------------------------------------------------------------- action bar -->
-        <footer class="wb-actionbar" id="actionbar" role="toolbar" aria-label="Android controls">
-            <button class="action-btn" type="button" data-key-action="back">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-back"></use>
-                </svg>
-                <span data-i18n="key_back">返回</span>
-            </button>
-            <button class="action-btn" type="button" data-key-action="home">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-home"></use>
-                </svg>
-                <span data-i18n="key_home">主页</span>
-            </button>
-            <button class="action-btn" type="button" data-key-action="recents">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-recents"></use>
-                </svg>
-                <span data-i18n="key_recents">多任务</span>
-            </button>
-            <div class="action-sep"></div>
-            <button class="action-btn" type="button" data-key-action="power">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-power"></use>
-                </svg>
-                <span data-i18n="key_power">电源</span>
-            </button>
-            <button class="action-btn" type="button" data-key-action="lock">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-lock"></use>
-                </svg>
-                <span data-i18n="key_lock">锁屏</span>
-            </button>
-            <div class="action-sep"></div>
-            <button class="action-btn" type="button" data-key-action="volume_down">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-volume-down"></use>
-                </svg>
-                <span data-i18n="key_volume_down">音量 −</span>
-            </button>
-            <button class="action-btn" type="button" data-key-action="volume_up">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-volume-up"></use>
-                </svg>
-                <span data-i18n="key_volume_up">音量 +</span>
-            </button>
-            <button class="action-btn" type="button" data-key-action="mute">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-mute"></use>
-                </svg>
-                <span data-i18n="key_mute">静音</span>
-            </button>
-            <div class="action-sep"></div>
-            <button class="action-btn" type="button" id="btnRotate" data-key-action="rotate">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-rotate"></use>
-                </svg>
-                <span data-i18n="key_rotate">旋转</span>
-            </button>
-            <button class="action-btn" type="button" id="btnScreenshot">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-screenshot"></use>
-                </svg>
-                <span data-i18n="key_screenshot">截图</span>
-            </button>
-            <button class="action-btn" type="button" id="btnClipboard">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-clipboard"></use>
-                </svg>
-                <span data-i18n="key_clipboard">剪贴板</span>
-            </button>
-            <button class="action-btn" type="button" id="btnVirtualKeyboard">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-keyboard"></use>
-                </svg>
-                <span data-i18n="key_keyboard">键盘</span>
-            </button>
-            <button class="action-btn" type="button" id="btnFullscreenBottom">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-fullscreen"></use>
-                </svg>
-                <span data-i18n="key_fullscreen">全屏</span>
-            </button>
-            <div class="action-sep"></div>
-            <button class="action-btn" type="button" id="btnDrawerBottom">
-                <svg class="icon" aria-hidden="true">
-                    <use href="static/icons.svg#i-settings"></use>
-                </svg>
-                <span data-i18n="advanced">高级</span>
-            </button>
-        </footer>
+
     </div>
 
     <!-- ------------------------------------------------------------- advanced drawer -->
