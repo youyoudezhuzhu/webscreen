@@ -31,7 +31,7 @@
 | 14 | 日志轮转 `utils/logfile.go`：超限后**原地裁剪**、`os.SameFile` inode 不变、裁剪后同 fd 继续追加可见、半行丢弃、重开已存在大文件会计入已有大小、Close 后写入报错 | 自动化 | ✅ 已验证（自动化） | `go test ./utils -run 'TestRotatingFileWriter' -v` | 覆盖修复前「O_WRONLY 导致 rotate 永远失败、日志无限增长」的真实 bug |
 | 15 | scrcpy 回归：`newSCID()` 必须 ≤ `0x7fffffff`（否则 Java `Integer.parseInt(...,16)` 抛 `NumberFormatException`；本次真机实测踩到过）；帧头 12 字节解析 flags/PTS/Size | 自动化 | ✅ 已验证（自动化） | `go test ./sdriver/scrcpy -run 'TestNewSCIDFitsJavaPositiveInt\|TestReadScrcpyFrameHeader' -v` | 20000 次生成断言 8 位小写 hex 且 ≤ `0x7fffffff`，并断言保持随机性 |
 | 16 | WebSocket Origin 校验：同源允许、跨源拒绝（防 CSWSH）、无 Origin（非浏览器客户端）允许、`webscreen_allow_any_origin=1` 还原宽松行为；`webscreen_trusted_proxies` 默认不信任 | 自动化 | ✅ 已验证（自动化） | `go test ./webservice -run 'TestAllowedOrigin\|TestTrustedProxiesParsing' -v` | 审计 P0-02 回归 |
-| 17 | 设备操作 API（key/rotate/volume/screenshot/screen-state/info）与文件管理（list/upload/download/rename/delete/install-apk）：参数校验、路径规范化/越界与符号链接逃逸拒绝、按设备归属校验 | 自动化（fake device backend） | ⚠️ 部分验证 | `go test ./webservice -run 'TestDeviceOps\|TestFileManager' -v` | 由 backend-ops 的 `webservice/apiDeviceOps_test.go`、`apiFiles_test.go` 覆盖 HTTP/校验层；**真机上按键/旋转/截图实际生效未验证**（见 #18） |
+| 17 | 设备操作 API（key/rotate/volume/screenshot/screen-state/info）与文件管理（list/upload/download/rename/delete/install-apk）：参数校验、路径规范化/越界与符号链接逃逸拒绝、按设备归属校验 | 自动化 + 真机 | ✅ 已验证（自动化 + 部分真机） | `go test ./webservice -run 'TestDeviceOps\|TestFileManager' -v` | 测试覆盖 HTTP/校验层；真机另验证：`/info` 200（18 编码器/电量/1080x2640）、`/screenshot` **200 image/png 1080x2640**、`/files/list` 200、`/data/local/tmp` 上传→下载 SHA256 一致→重命名→删除闭环、路径穿越 403。**按键/旋转/亮灭屏实际生效、真实 APK 安装未执行**（见 #18） |
 | 18 | 人工 / 环境相关回归清单 | 需真机 / 需人工 | 混合（逐项列出） | 见下方子项 | 只把实际验证过的写成已验证 |
 
 ### #18 子项明细（不伪造）
@@ -41,11 +41,17 @@
 | 虚拟显示 `new_display`（`new_display=1280x720/320`）真机出画面 | ✅ 已验证（真机） | `doc/virtual-display-feasibility.md` §4：服务端日志 `New display: 1280x720/320 (id=5378)`，`video_frames=36 bytes=163182 first_frame=537ms size=1280x720` |
 | 指定应用启动 `start_app` | ✅ 已验证（真机） | 同上：`Starting app "设置" [com.android.settings] on display 5378` |
 | 控制通道 `ACK_CLIPBOARD` 解析 / 不失步 | ✅ 已验证（真机，sdriver 层） | 同上：连续两次 `SET_CLIPBOARD` 后 `GET_CLIPBOARD` 读回文本；**WebRTC DataChannel→设备实际注入**未端到端验证 |
-| 按键 / 旋转 / 截图在真机实际生效 | ❌ 未验证 | API 层已有单元测试（#17），需人工在浏览器或真机上逐项确认 |
-| Android APK：Android 15/16 前台服务（connectedDevice/specialUse）、开机自启 | ❌ 未验证 | 需 Android 真机安装 APK 后人工验证（交付说明中标注） |
-| fnOS FPK：升级/重启链路（升级后新版生效、无残留旧进程） | ❌ 未验证 | 需 NAS（fnOS）环境安装 `.fpk` 后人工验证 |
-| Docker 部署启动（含 PIN 参数） | ❌ 未验证 | 需构建/运行 Docker 镜像验证 |
-| 前端 `/console`、`/screen/:id`、`/unlock`：页面加载、无 CDN 依赖、存储型 XSS、坐标映射、虚拟键盘 | ❌ 未验证 | 本机无浏览器；只能做静态检查与 `curl` 200 检查，未做视觉/交互验证 |
+| 截图在真机实际生效 | ✅ 已验证（真机） | `POST /api/device/ops/screenshot` → HTTP 200 `image/png`，`file` 识别为 `PNG image data, 1080 x 2640`，约 178 KB（Samsung SM-F731U） |
+| 按键 / 旋转 / 亮灭屏在真机实际生效 | ❌ 未验证 | 只验证了参数校验路径；为避免在真机产生用户可见副作用，未执行 up/down/rotate/power 等实际动作，需人工确认 |
+| Android APK 构建 | ✅ 已验证（构建） | `./gradlew assembleDebug` 成功；`aapt2 badging`：`versionName=1.4.0 minSdk=26 targetSdk=34`；`foregroundServiceType=0x40000012`（connectedDevice\|mediaPlayback\|specialUse）；含 `lib/arm64-v8a/libwebscreen.so`（aarch64 ELF） |
+| Android APK：Android 15/16 前台服务实际行为、开机自启、熄屏保活、状态机时序 | ❌ 未验证 | 需 Android 真机安装 APK 后人工验证（未在本环境安装，交付说明中已标注） |
+| fnOS FPK 构建 | ✅ 已验证（构建） | `bash scripts/build-fpk.sh` 成功：版本 1.4.0、17.5 MB；双层 tar 校验（外层 manifest/cmd/config/ICON/app.tgz，内层 `bin/webscreen` + `ui/config`）通过 |
+| fnOS FPK：安装/升级/重启链路（升级后新版生效、无残留旧进程、健康检查判定） | ❌ 未验证 | 需 NAS（fnOS）环境安装 `.fpk` 后人工验证 |
+| Docker 配置与 PIN 参数处理 | ✅ 已验证（配置层） | `docker compose config` 解析通过；entrypoint PIN 逻辑模拟：`PIN=DISABLED`/空 → `-no-auth`，`PIN=123456` → `-pin 123456`（修复了原来把 DISABLED 传给 `-pin` 导致启动即崩的 P0） |
+| Docker 镜像实际构建/启动 | ❌ 未验证 | 完整镜像含 Ubuntu+Xorg+Sway，体积大；未在本环境构建运行 |
+| 前端 `/console`、`/screen/:id`、`/unlock`：页面加载、无 CDN 依赖、运行时错误 | ✅ 已验证（无头 Chromium + 真机数据） | Playwright + Chromium 加载三个页面：**pageerror 0 / console error 0**，`externalRequests: []`（确认无 CDN）；工作台真实链路出画面（`Connected · 1080x2640 · FPS · RTT`）；解锁页错误 PIN `leftTries=4`、正确 PIN 跳转 `/console`；About 显示 `AGPL-3.0` |
+| 前端：触屏/物理键盘/UHID 实际输入、坐标映射的真人操作手感、虚拟键盘组合键 | ❌ 未验证 | 协议包与既有实现一致，但需人工在真机浏览器逐项操作确认 |
+| 前端：文件上传/重命名/删除/APK 安装的实际写操作 | ⚠️ 部分验证 | 只读验证了真实 `/sdcard` 列表；写操作有二次确认与后端错误透出，未实际执行 |
 | 设置页关闭 PIN 的二次确认交互 | ❌ 未验证 | 属前端交互（后端接口已由 #8 覆盖） |
 
 ---
