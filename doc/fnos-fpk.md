@@ -131,6 +131,20 @@ GET /screen/ws -> 403
 - 启动成功与否**不再以 PID 判定**：`cmd/main start` 会轮询 `/healthz`（最多 20 秒），
   超时则说明启动失败并把最后 30 行日志写进 `info.log`。
 
+## 3.3 Root 特权采集（实验性）
+
+适用前提：Android 设备已 root（KernelSU / Magisk / APatch），且 **本机 adb shell** 已被授予 Root。
+注意判据不是 `adb root`（user 版本通常不可用），而是 `adb shell su 1000 -c id` 能否返回 `uid=1000`。
+
+1. WebScreen 打开该设备 → 工作台 → 高级设置 → **屏幕采集模式** → `Root 特权（实验性）` 或 `自动`
+2. 抽屉里会显示 `Root：可用 / 特权采集：可用 / 当前模式`
+3. 失败会**自动回退标准模式**并在页面提示原因
+
+能力检查：`curl 'http://127.0.0.1:8079/api/device/capture-mode?device_id=<serial>'`
+
+限制：默认关闭、按设备保存；特权模式不支持 UHID（触摸/键盘/剪贴板仍可用）；
+不保证所有 Android 版本/ROM；不针对 DRM。详见 [`root-capture-feasibility.md`](root-capture-feasibility.md)。
+
 ## 4. 设备管理
 
 统一由 `webservice/android/adbmanager.go`（ADB Manager）管理，USB 与 Wi-Fi 用同一套逻辑：

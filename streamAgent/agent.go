@@ -3,6 +3,7 @@ package sagent
 import (
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,10 @@ type Agent struct {
 	done     chan struct{}
 	closeOne sync.Once
 	closed   atomic.Bool
+
+	// initWarning is delivered to the browser once the session is up (e.g. a
+	// privileged-capture request that had to fall back to standard capture).
+	initWarning string
 
 	// --- health metrics (read by the supervisor and the diagnostics page) ---
 	videoFrames    atomic.Uint64
@@ -98,6 +103,19 @@ func New(config AgentConfig, videoTrack *webrtc.TrackLocalStaticRTP, audioTrack 
 	return sa
 }
 
+// isPrivilegedCaptureRequested reports whether the session asked for the
+// experimental root secure-capture mode.
+func isPrivilegedCaptureRequested(cfg map[string]string) bool {
+	if cfg == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg["capture_mode"])) {
+	case "root", "auto":
+		return true
+	}
+	return cfg["secure_capture"] == "true"
+}
+
 // driverInitAttempts 是 scrcpy 会话启动的最大尝试次数（首次 + 重试）。
 const driverInitAttempts = 3
 
@@ -125,6 +143,7 @@ func (sa *Agent) InitDriver(finalCodec webrtc.RTPCodecParameters) error {
 		// 就是“服务器错误: failed to ensure agent: EOF”。这类失败多为瞬时且可恢复，
 		// 而 scrcpy.New 的失败路径会释放 listener/隧道/连接，因此重试是安全的。
 		sa.config.DriverConfig["deviceID"] = sa.config.DeviceID
+		secureRequested := isPrivilegedCaptureRequested(sa.config.DriverConfig)
 		var lastErr error
 		for attempt := 1; attempt <= driverInitAttempts; attempt++ {
 			androidDriver, err := scrcpy.New(sa.config.DriverConfig)
@@ -137,6 +156,19 @@ func (sa *Agent) InitDriver(finalCodec webrtc.RTPCodecParameters) error {
 			}
 			lastErr = err
 			log.Printf("Failed to initialize Android driver (attempt %d/%d): %v", attempt, driverInitAttempts, err)
+			// Privileged capture is an optional capability: when it cannot be
+			// used (no root, su ignores the uid, old Android, secure display
+			// rejected...) fall back to the standard pipeline instead of
+			// failing the whole session. The browser is told why.
+			if secureRequested {
+				secureRequested = false
+				sa.config.DriverConfig["capture_mode"] = "standard"
+				sa.config.DriverConfig["secure_capture"] = "false"
+				sa.initWarning = "Root 特权采集不可用，已回退到标准采集：" + err.Error()
+				sa.RecordError("secure capture unavailable, falling back to standard: %v", err)
+				log.Printf("[secure-capture] %v — falling back to standard capture", err)
+				continue
+			}
 			if attempt < driverInitAttempts {
 				time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
 			}
@@ -293,6 +325,11 @@ func (sa *Agent) Start() {
 	}
 	go sa.ServeVideoStream()
 	go sa.ServeAudioStream()
+
+	if sa.initWarning != "" {
+		sa.Notify(sa.initWarning)
+		sa.initWarning = ""
+	}
 
 	sa.driver.RequestIDR(true)
 }

@@ -18,7 +18,7 @@ import (
 // Overridden at build time with
 //
 //	go build -ldflags "-X webscreen/webservice.AppVersion=1.4.0"
-var AppVersion = "1.4.2"
+var AppVersion = "1.4.3"
 
 // ServerState is the single authoritative lifecycle state of the service.
 //

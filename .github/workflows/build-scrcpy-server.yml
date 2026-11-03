@@ -1,0 +1,65 @@
+name: Build patched scrcpy-server
+
+# Reproducibility gate for the embedded scrcpy-server (root secure capture).
+# The script fetches the pinned upstream tag, applies
+# sdriver/scrcpy/patch/root-secure-capture.patch and builds with the Android SDK.
+# The workflow then asserts that a rebuild is byte-identical to the committed
+# binary (git diff must be empty), so the committed jar can never silently
+# drift from its patch.
+
+on:
+  push:
+    paths:
+      - "sdriver/scrcpy/patch/**"
+      - "scripts/build-scrcpy-server.sh"
+      - ".github/workflows/build-scrcpy-server.yml"
+  pull_request:
+    paths:
+      - "sdriver/scrcpy/patch/**"
+      - "scripts/build-scrcpy-server.sh"
+      - ".github/workflows/build-scrcpy-server.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build + verify reproducibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build patched server
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+        run: |
+          bash scripts/build-scrcpy-server.sh
+          sha256sum sdriver/scrcpy/bin/scrcpy-server-v5.0.1
+
+      - name: Assert byte-identical to the committed binary
+        run: |
+          if ! git diff --exit-code -- sdriver/scrcpy/bin/scrcpy-server-v5.0.1; then
+            echo "::error::rebuilt scrcpy-server differs from the committed binary; update it (and the patch) together"
+            exit 1
+          fi
+          echo "reproducible build: OK"
+
+      - name: Upload built server
+        uses: actions/upload-artifact@v4
+        with:
+          name: scrcpy-server-patched
+          path: sdriver/scrcpy/bin/scrcpy-server-v5.0.1
+          if-no-files-found: error

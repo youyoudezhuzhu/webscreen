@@ -153,6 +153,15 @@ func ConfigDescription(opt string) []sdriver.ConfigParamDescription {
 			Description: "show system decorations (status/navigation bars) in the virtual display",
 		},
 		{
+			Name:        "capture_mode",
+			Type:        "string",
+			Required:    false,
+			Default:     "standard",
+			Options:     []string{"standard", "root", "auto"},
+			Badge:       true,
+			Description: "screen capture mode: standard (scrcpy as shell) | root (experimental secure capture, needs ADB root; UHID disabled) | auto (use root only when supported)",
+		},
+		{
 			Name:        "no_video_codec_options",
 			Type:        "boolean",
 			Required:    false,

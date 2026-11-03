@@ -63,6 +63,8 @@ fi
 
 step "frontend binding check (one click owner per button)" ./scripts/check-frontend-bindings.sh || true
 
+step "scrcpy-server patch check" ./scripts/check-scrcpy-patch.sh || true
+
 step "go vet ./..." go vet ./... || true
 
 # The E2E test is run separately so its SKIP is visible in the summary instead

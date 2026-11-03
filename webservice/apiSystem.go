@@ -95,17 +95,18 @@ type ConfigView struct {
 
 // DeviceDiagnostic merges the ADB registry entry with its pipeline state.
 type DeviceDiagnostic struct {
-	Serial    string                `json:"serial"`
-	Name      string                `json:"name"`
-	AutoName  string                `json:"auto_name,omitempty"`
-	Status    string                `json:"status"`
-	RawState  string                `json:"raw_state,omitempty"`
-	Transport string                `json:"transport,omitempty"`
-	Address   string                `json:"address,omitempty"`
-	WiFiAddr  string                `json:"wifi_addr,omitempty"`
-	Streaming bool                  `json:"streaming"`
-	LastSeen  string                `json:"last_seen,omitempty"`
-	Pipeline  *DeviceStreamSnapshot `json:"pipeline,omitempty"`
+	Serial      string                `json:"serial"`
+	Name        string                `json:"name"`
+	AutoName    string                `json:"auto_name,omitempty"`
+	Status      string                `json:"status"`
+	RawState    string                `json:"raw_state,omitempty"`
+	Transport   string                `json:"transport,omitempty"`
+	Address     string                `json:"address,omitempty"`
+	WiFiAddr    string                `json:"wifi_addr,omitempty"`
+	Streaming   bool                  `json:"streaming"`
+	LastSeen    string                `json:"last_seen,omitempty"`
+	Pipeline    *DeviceStreamSnapshot `json:"pipeline,omitempty"`
+	CaptureMode *CaptureModeInfo      `json:"capture_mode,omitempty"`
 }
 
 // DiagnosticsReport is the contract for GET /api/diagnostics: everything an
@@ -324,6 +325,12 @@ func (wm *WebMaster) buildDiagnostics() DiagnosticsReport {
 			}
 			devices = append(devices, d)
 		}
+	}
+	// Attach the (cached) root/secure-capture capability so the diagnostics page
+	// can explain why the privileged mode is or is not available.
+	for i := range devices {
+		info := wm.ProbeCaptureMode(devices[i].Serial, false)
+		devices[i].CaptureMode = &info
 	}
 
 	rep := DiagnosticsReport{

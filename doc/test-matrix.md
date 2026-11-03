@@ -52,6 +52,12 @@
 | 前端 `/console`、`/screen/:id`、`/unlock`：页面加载、无 CDN 依赖、运行时错误 | ✅ 已验证（无头 Chromium + 真机数据） | Playwright + Chromium 加载三个页面：**pageerror 0 / console error 0**，`externalRequests: []`（确认无 CDN）；工作台真实链路出画面（`Connected · 1080x2640 · FPS · RTT`）；解锁页错误 PIN `leftTries=4`、正确 PIN 跳转 `/console`；About 显示 `AGPL-3.0` |
 | 虚拟键盘：单击打开面板、按键注入到设备 | ✅ 已验证（无头 Chromium + 真机） | 修复「按钮被两处绑定导致 toggle 双触发」后：单击即 `#virtual-keyboard.vk-visible`（72 键）；按 `a`+`Enter` 后 `/api/diagnostics` 的 `agent.control_events` 0→5；设备侧 `dumpsys input` 出现 `webscreen Virtual Keyboard`（UHID 设备真实创建） |
 | 会话结束清理：远端 scrcpy server 与 UHID 设备 | ✅ 已验证（真机） | 浏览器关闭后：`ps -A \| grep com.genymobile.scrcpy` = 0、`dumpsys input \| grep 'webscreen Virtual Keyboard'` = 0；服务端日志 `killed remote scrcpy server [pid...] for scid=...` |
+| Root 特权采集：Android 16 真机（KernelSU，ADB 已授权） | ✅ 已验证（真机） | 标准模式同一 PIN 界面：解码后 `dark_ratio=0.9999`（黑）；`capture_mode=root`：`mean_luma=24.94 / dark_ratio=0.0021`（可见）；界面切换模式自动重建 Agent 且保持 Connected。能力 API：`system_uid_available=true`。详见 `doc/root-capture-feasibility.md` §6 |
+| Root 特权采集：权限边界 | ✅ 已验证（真机） | `su 0`(uid 0) + secure 显示 → `SecurityException: Requires CAPTURE_SECURE_VIDEO_OUTPUT`；`su 1000`(AID_SYSTEM) 才成功 —— 证明 root 不足、必须 system uid |
+| Root 特权采集：失败回退标准模式 | ⚠️ 部分验证 | 代码路径：能力探测失败/启动失败 → Agent 自动改回 `standard` 并通过数据通道提示；未在无 root 真机上实测 |
+| Root 特权采集：Android 12/13/14/15 与其它 ROM | ❌ 未验证 | 仅 Android 16（Samsung SM-F731U）验证；不同版本 `VirtualDisplayConfig` 差异未测，不宣称支持 |
+| Root 特权采集：SELinux Enforcing | ❌ 未验证 | 测试机为 Permissive（本机现状，未修改）；Enforcing 下 su 域行为需另测 |
+| Root 特权采集：UHID | ⚠️ 已知限制 | 特权模式 server 以 uid 1000 运行，不在 `uhid` 组 → `can_uhid=false`（触摸/键盘/剪贴板走控制通道仍可用） |
 | 前端：触屏/物理键盘的实际手感、坐标映射真人操作、虚拟键盘组合键语义 | ❌ 未验证 | 需人工在真机浏览器逐项操作确认 |
 | 前端：文件上传/重命名/删除/APK 安装的实际写操作 | ⚠️ 部分验证 | 只读验证了真实 `/sdcard` 列表；写操作有二次确认与后端错误透出，未实际执行 |
 | 设置页关闭 PIN 的二次确认交互 | ❌ 未验证 | 属前端交互（后端接口已由 #8 覆盖） |

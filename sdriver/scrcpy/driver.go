@@ -54,6 +54,15 @@ type ScrcpyDriver struct {
 	localServerCmd *exec.Cmd
 	localServerCtx context.Context
 
+	// captureMode is standard | root | auto (see config.go). secureCapture is
+	// the effective decision for this session (server launched as AID_SYSTEM,
+	// secure mirror virtual display). Both are opt-in and never affect the
+	// standard path.
+	captureMode   string
+	secureCapture bool
+	// systemUID is the result of the su 1000 capability probe (diagnostics).
+	systemUID bool
+
 	// dead becomes true as soon as the scrcpy session is gone, so that a new
 	// session rebuilds the pipeline instead of reusing a dead one.
 	dead atomic.Bool
@@ -394,6 +403,36 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 		delete(options, "video_codec_options")
 		log.Println("User requested to disable video codec options, ignoring all codec options.")
 	}
+	da.captureMode = strings.ToLower(strings.TrimSpace(config["capture_mode"]))
+	if da.captureMode == "" {
+		// Backward compatibility with the first experimental parameter name.
+		if config["secure_capture"] == "true" {
+			da.captureMode = "root"
+		} else {
+			da.captureMode = "standard"
+		}
+	}
+	if da.captureMode == "root" || da.captureMode == "auto" {
+		probe := da.probeSecureSupport()
+		da.systemUID = probe.SystemUIDAvailable
+		if probe.SystemUIDAvailable {
+			da.secureCapture = true
+			log.Printf("[scrcpy] capture mode %s: privileged capture enabled (server runs as AID_SYSTEM)", da.captureMode)
+		} else if da.captureMode == "root" {
+			log.Printf("[scrcpy] capture mode root requested but unavailable: %s", probe.SecureCaptureReason)
+			return nil, fmt.Errorf("secure capture unavailable: %s", probe.SecureCaptureReason)
+		} else {
+			log.Printf("[scrcpy] capture mode auto: falling back to standard capture (%s)", probe.SecureCaptureReason)
+		}
+	}
+
+	if da.secureCapture {
+		// The patched scrcpy-server reads this option and creates a SECURE
+		// mirror virtual display (FLAG_SECURE capture). Without it the server
+		// runs in standard mode even if launched as uid 1000.
+		options["secure_capture"] = "true"
+	}
+
 	if config["new_display"] == "true" {
 		// scrcpy's --new-display format is "[<width>x<height>][/<dpi>]".
 		// This used to be built from max_fps, i.e. "1080x2400/60" was sent as a
@@ -443,6 +482,8 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 			listener.Close()
 			return nil, err
 		}
+	} else if da.secureCapture {
+		da.adbClient.StartScrcpyServerAsSystem(options)
 	} else {
 		da.adbClient.StartScrcpyServer(options)
 	}
@@ -500,7 +541,11 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 		// or not accessible, the scrcpy server's controller throws a fatal
 		// error on the first UHID message and the whole stream dies. Probing
 		// lets the UI disable those buttons instead.
-		da.capabilities.CanUHID = da.detectUHID()
+		//
+		// In privileged mode the server runs as uid 1000 (AID_SYSTEM), which is
+		// not in the "uhid" group, so /dev/uhid is not writable: keep UHID off
+		// and let touch/keyboard injection (control channel) do the work.
+		da.capabilities.CanUHID = da.detectUHID() && !da.secureCapture
 		log.Println("Scrcpy Control Connection Established")
 	}
 
@@ -626,6 +671,23 @@ func (da *ScrcpyDriver) detectUHID() bool {
 	}
 	return da.adbClient.HasUHID()
 }
+
+// probeSecureSupport runs the su-1000 capability probe (cached on the client).
+func (da *ScrcpyDriver) probeSecureSupport() CaptureProbe {
+	if da.localMode {
+		return probeSecureCaptureLocal()
+	}
+	if da.adbClient == nil {
+		return CaptureProbe{SecureCaptureReason: "no adb client"}
+	}
+	return da.adbClient.ProbeSecureCapture(8 * time.Second)
+}
+
+// SecureCapture reports whether this session runs in privileged mode.
+func (da *ScrcpyDriver) SecureCapture() bool { return da.secureCapture }
+
+// SystemUIDAvailable reports the cached result of the su-1000 probe.
+func (da *ScrcpyDriver) SystemUIDAvailable() bool { return da.systemUID }
 
 func (da *ScrcpyDriver) ShowDeviceInfo() {
 	log.Printf("[scrcpy] Device Name: %s", da.deviceName)

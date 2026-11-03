@@ -126,6 +126,22 @@
 ```
 → `{"ok":true}` / 404 `{"error":"session not found"}`
 
+### `GET|POST /api/device/capture-mode` — Root 特权采集能力检测
+
+`GET /api/device/capture-mode?device_id=<serial>`（缓存 5 分钟）；
+`POST` body `{"device_id":"..."}` 强制重新检测。
+
+```json
+{
+  "device_id": "R5CW7163HAM", "root_available": true, "system_uid_available": true,
+  "secure_capture_supported": true, "su_detail": "uid=1000(system) ...",
+  "android_sdk": 36, "selinux": "Permissive", "checked_at": "...", "cached": false
+}
+```
+
+判据是 **`su 1000 -c id` 是否返回 uid=1000**（不是 `adb root`，也不是 uid 0）。
+`/api/diagnostics` 的每台设备也会带 `capture_mode` 字段。
+
 ### `POST /api/session/keyframe` — 强制关键帧
 
 ```json
@@ -212,7 +228,8 @@
 {
   "device_type":"android","device_id":"R5CW...","device_ip":"127.0.0.1","device_port":"0",
   "sdp":"v=0\r\n...","av_sync":false,"use_local_timestamp":false,
-  "driver_config":{"video_codec":"h264","audio":"true","control":"true","max_size":"0","video_bit_rate":"8000000"}
+  "driver_config":{"video_codec":"h264","audio":"true","control":"true","max_size":"0","video_bit_rate":"8000000",
+                   "capture_mode":"standard"}   // standard | root | auto（默认 standard）
 }
 ```
 > **`device_port` 必须是字符串**（历史坑：控制台传数字会让服务端 `ReadJSON` 直接失败，Wi-Fi 设备无法串流）。

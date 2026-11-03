@@ -181,6 +181,10 @@ func (wm *WebMaster) setRouter() {
 		api.POST("/session/stats", wm.handleSessionStats)
 		api.POST("/session/keyframe", wm.handleRequestKeyFrame)
 
+		// 屏幕采集模式能力检测（Root 特权采集，实验性）
+		api.GET("/device/capture-mode", wm.handleCaptureMode)
+		api.POST("/device/capture-mode", wm.handleCaptureMode)
+
 		// 控制权治理：单控制者 / 只读 / 控制权交接
 		api.GET("/control/state", wm.handleControlState)
 		api.POST("/control/mode", wm.handleSetControlMode)

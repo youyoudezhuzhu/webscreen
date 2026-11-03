@@ -63,7 +63,8 @@
       'drawerClose', 'drawerTabSettings', 'drawerTabFiles', 'drawerPaneSettings', 'drawerPaneFiles',
       'filesRoot', 'btnScreenState',
       'controlStateText', 'controlTakeBtn', 'controlReleaseBtn',
-      'controlModeSelect', 'controlHint', 'qCodec', 'qEncoder', 'qBitrate', 'qFps', 'qMaxSize',
+      'controlModeSelect', 'controlHint', 'qCaptureMode', 'captureModeHint', 'captureModeProbe',
+      'qCodec', 'qEncoder', 'qBitrate', 'qFps', 'qMaxSize',
       'qAudio', 'qLowLatency', 'qCompat', 'qApply', 'qualityPresets', 'mRtt', 'mJitter',
       'mLoss', 'mFps', 'mBitrate', 'mRes', 'mFrames', 'mFreeze', 'mAudio', 'statsNote',
       'btnUhidMouse', 'btnUhidKeyboard', 'btnUhidGamepad', 'btnScreenOff', 'btnWakeLock',
@@ -169,6 +170,7 @@
 
     loadDeviceInfo();
     loadConfigSchema();
+    refreshCaptureMode(false);
     startSession();
     loadControlState(true);
     state.controlTimer = setInterval(function () { loadControlState(false); },
@@ -685,6 +687,7 @@
     dom.hud.classList.remove('is-visible');
     restoreToolbars(true);
     if (!state.configSchemaLoaded) loadConfigSchema(true);
+    refreshCaptureMode(false);
     dom.drawerClose.focus();
   }
 
@@ -700,6 +703,7 @@
   function toggleDrawer() {
     if (dom.drawer.classList.contains('is-open')) closeDrawer(); else openDrawer();
   }
+
 
   function switchDrawerTab(tab) {
     const files = tab === 'files';
@@ -758,6 +762,10 @@
     dom.qBitrate.value = driver.video_bit_rate !== undefined ? String(driver.video_bit_rate) : state.settings.defaultBitrate;
     dom.qFps.value = driver.max_fps !== undefined ? String(driver.max_fps) : state.settings.defaultFps;
     dom.qMaxSize.value = driver.max_size !== undefined ? String(driver.max_size) : '';
+    if (dom.qCaptureMode) {
+      const mode = String(driver.capture_mode || 'standard').toLowerCase();
+      dom.qCaptureMode.value = (mode === 'root' || mode === 'auto') ? mode : 'standard';
+    }
     dom.qAudio.checked = driver.audio === undefined ? true : String(driver.audio) !== 'false';
     dom.qLowLatency.checked = state.settings.lowLatency !== false;
     dom.qCompat.checked = !!state.settings.compatMode;
@@ -775,6 +783,32 @@
     dom.qualityPresets.querySelectorAll('[data-preset]').forEach(function (btn) {
       btn.setAttribute('aria-pressed', btn.dataset.preset === preset ? 'true' : 'false');
     });
+  }
+
+  /* ------------------------------------------- root capture capability */
+  async function refreshCaptureMode(force) {
+    if (!dom.captureModeHint) return;
+    const deviceID = (state.config && state.config.device_id) || (state.parsed && state.parsed.deviceID) || '';
+    try {
+      const info = force
+        ? await WS.api('/api/device/capture-mode', {
+            method: 'POST', body: JSON.stringify({ device_id: deviceID }), timeoutMs: 20000
+          })
+        : await WS.api('/api/device/capture-mode?device_id=' + encodeURIComponent(deviceID), { timeoutMs: 20000 });
+      const current = dom.qCaptureMode ? dom.qCaptureMode.value : 'standard';
+      const parts = [
+        info.root_available ? i18n.t('capture_root_ok') : i18n.t('capture_root_no'),
+        info.system_uid_available ? i18n.t('capture_secure_ok') : i18n.t('capture_secure_no'),
+        i18n.t('capture_current') + ': ' + current
+      ];
+      if (!info.system_uid_available && info.reason) {
+        parts.push(i18n.t('capture_reason') + ': ' + info.reason);
+      }
+      dom.captureModeHint.textContent = parts.join(' · ');
+      dom.captureModeHint.dataset.secure = info.system_uid_available ? '1' : '0';
+    } catch (e) {
+      dom.captureModeHint.textContent = i18n.t('capture_secure_no') + ': ' + WS.errorText(e);
+    }
   }
 
   function applyPreset(preset) {
@@ -812,6 +846,7 @@
       audio: dom.qAudio.checked ? 'true' : 'false',
       control: 'true'
     };
+    if (dom.qCaptureMode) driver.capture_mode = dom.qCaptureMode.value;
     if (fps) driver.max_fps = fps; else delete driver.max_fps;
     if (maxSize) driver.max_size = maxSize;
     if (dom.qEncoder.value) driver.video_encoder = dom.qEncoder.value;
@@ -1005,6 +1040,16 @@
       btn.addEventListener('click', function () { applyPreset(btn.dataset.preset); });
     });
     dom.qApply.addEventListener('click', applyQuality);
+    if (dom.captureModeProbe) {
+      dom.captureModeProbe.addEventListener('click', function () { refreshCaptureMode(true); });
+    }
+    if (dom.qCaptureMode) {
+      dom.qCaptureMode.addEventListener('change', function () {
+        if (!session) { WS.toast(i18n.t('capture_mode_desc'), 'info'); return; }
+        applyQuality();
+        refreshCaptureMode(false);
+      });
+    }
     dom.controlTakeBtn.addEventListener('click', takeControl);
     dom.controlReleaseBtn.addEventListener('click', releaseControl);
     dom.controlModeSelect.addEventListener('change', function () { changeControlMode(dom.controlModeSelect.value); });

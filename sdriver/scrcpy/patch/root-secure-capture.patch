@@ -1,0 +1,192 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/FakeContext.java b/server/src/main/java/com/genymobile/scrcpy/FakeContext.java
+index 5d41a8f..f9996a8 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/FakeContext.java
++++ b/server/src/main/java/com/genymobile/scrcpy/FakeContext.java
+@@ -16,7 +16,12 @@ import java.lang.reflect.Field;
+ 
+ public final class FakeContext extends ContextWrapper {
+ 
+-    public static final String PACKAGE_NAME = "com.android.shell";
++    // WEBScreen: DisplayManagerService.createVirtualDisplayInternal() validates
++    // that packageName matches the calling uid. Privileged capture runs as
++    // uid 1000 (AID_SYSTEM), whose package is "android"; shell keeps
++    // "com.android.shell" so the standard mode is unchanged.
++    public static final String PACKAGE_NAME = android.os.Process.myUid() == 1000 ? "android" : "com.android.shell";
++    public static final String PACKAGE_SHELL = "com.android.shell";
+     public static final int ROOT_UID = 0; // Like android.os.Process.ROOT_UID, but before API 29
+ 
+     private static final FakeContext INSTANCE = new FakeContext();
+diff --git a/server/src/main/java/com/genymobile/scrcpy/Options.java b/server/src/main/java/com/genymobile/scrcpy/Options.java
+index 26a6ba9..5d43e44 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/Options.java
++++ b/server/src/main/java/com/genymobile/scrcpy/Options.java
+@@ -86,6 +86,10 @@ public class Options {
+     private boolean sendFrameMeta = true; // send PTS so that the client may record properly
+     private boolean sendDummyByte = true; // write a byte on start to detect connection issues
+     private boolean sendStreamMeta = true; // write the stream metadata (codec and session)
++    // WEBScreen: opt-in privileged capture (mirror the main display into a
++    // SECURE virtual display so FLAG_SECURE layers are included). Requires the
++    // server to run as uid 1000 (AID_SYSTEM), see doc/root-capture-feasibility.md.
++    private boolean secureCapture = false;
+ 
+     public Ln.Level getLogLevel() {
+         return logLevel;
+@@ -315,6 +319,10 @@ public class Options {
+         return sendDummyByte;
+     }
+ 
++    public boolean getSecureCapture() {
++        return secureCapture;
++    }
++
+     public boolean getSendStreamMeta() {
+         return sendStreamMeta;
+     }
+@@ -559,6 +567,9 @@ public class Options {
+                 case "send_stream_meta":
+                     options.sendStreamMeta = Boolean.parseBoolean(value);
+                     break;
++                case "secure_capture":
++                    options.secureCapture = Boolean.parseBoolean(value);
++                    break;
+                 case "raw_stream":
+                     boolean rawStream = Boolean.parseBoolean(value);
+                     if (rawStream) {
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/ScreenCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/ScreenCapture.java
+index 0768181..3676866 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/ScreenCapture.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/ScreenCapture.java
+@@ -23,6 +23,7 @@ import android.graphics.Rect;
+ import android.hardware.display.VirtualDisplay;
+ import android.os.Build;
+ import android.os.IBinder;
++import android.os.Process;
+ import android.view.Surface;
+ 
+ import java.io.IOException;
+@@ -32,6 +33,7 @@ public class ScreenCapture extends SurfaceCapture {
+ 
+     private final VirtualDisplayListener vdListener;
+     private final int displayId;
++    private final boolean secureCapture;
+     private final Rect crop;
+     private Orientation.Lock captureOrientationLock;
+     private Orientation captureOrientation;
+@@ -52,6 +54,7 @@ public class ScreenCapture extends SurfaceCapture {
+ 
+     public ScreenCapture(VirtualDisplayListener vdListener, Options options) {
+         this.vdListener = vdListener;
++        this.secureCapture = options.getSecureCapture();
+         this.displayId = options.getDisplayId();
+         assert displayId != Device.DISPLAY_ID_NONE;
+         this.crop = options.getCrop();
+@@ -129,6 +132,21 @@ public class ScreenCapture extends SurfaceCapture {
+             inputSize = videoSize;
+         }
+ 
++        if (secureCapture) {
++            // WEBScreen privileged mode: mirror the display into a *secure*
++            // virtual display, which is what makes FLAG_SECURE layers appear.
++            // Requires uid 1000 (AID_SYSTEM), see DisplayManagerService.
++            try {
++                virtualDisplay = ServiceManager.getDisplayManager()
++                        .createSecureVirtualDisplay("scrcpy", inputSize.getWidth(), inputSize.getHeight(),
++                                displayInfo.getDpi(), displayId, surface);
++            } catch (Exception e) {
++                Ln.e("Could not create secure virtual display", e);
++                throw new IOException("Could not create secure virtual display: " + e);
++            }
++            Ln.d("Display: using SECURE VirtualDisplayConfig (FLAG_SECURE)");
++            return;
++        }
+         try {
+             virtualDisplay = ServiceManager.getDisplayManager()
+                     .createVirtualDisplay("scrcpy", inputSize.getWidth(), inputSize.getHeight(), displayId, surface);
+@@ -212,6 +230,15 @@ public class ScreenCapture extends SurfaceCapture {
+         // On Android 12 preview, SDK_INT is still R (not S), but CODENAME is "S".
+         boolean secure = Build.VERSION.SDK_INT < AndroidVersions.API_30_ANDROID_11 || (Build.VERSION.SDK_INT == AndroidVersions.API_30_ANDROID_11
+                 && !"S".equals(Build.VERSION.CODENAME));
++        // WEBScreen root-capture patch (see doc/root-capture-feasibility.md):
++        // when the server runs as a privileged uid (system=1000 or root=0), ask
++        // SurfaceFlinger for a "secure" virtual display. Secure layers
++        // (FLAG_SECURE windows) are only mirrored into a secure display, so this
++        // is what makes them capturable. The standard shell path (uid 2000) keeps
++        // the upstream behaviour untouched.
++        if (Process.myUid() < 2000) {
++            secure = true;
++        }
+         return SurfaceControl.createDisplay("scrcpy", secure);
+     }
+ 
+diff --git a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
+index 1be04c3..9ee44f4 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
++++ b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayManager.java
+@@ -160,6 +160,67 @@ public final class DisplayManager {
+         }
+     }
+ 
++    // ---- WEBScreen privileged capture -------------------------------------
++    //
++    // The upstream path uses the static DisplayManager.createVirtualDisplay()
++    // which cannot pass flags, so the mirroring virtual display is *not* secure
++    // and SurfaceFlinger blanks FLAG_SECURE layers (black screen).
++    //
++    // Android 12+ exposes VirtualDisplayConfig (with @VirtualDisplayFlag) and
++    // DisplayManagerGlobal.createVirtualDisplay(context, projection, config,
++    // callback, executor). Passing VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR |
++    // VIRTUAL_DISPLAY_FLAG_SECURE makes system_server create a *secure* mirror
++    // display. DisplayManagerService only allows that when
++    // callingUid == SYSTEM_UID (1000), hence the "su 1000" launch.
++    private static final java.util.concurrent.Executor DIRECT_EXECUTOR = new java.util.concurrent.Executor() {
++        @Override
++        public void execute(Runnable command) {
++            command.run();
++        }
++    };
++
++    public static final class SecureDisplayCallback extends VirtualDisplay.Callback {
++        @Override
++        public void onPaused() {
++        }
++
++        @Override
++        public void onResumed() {
++        }
++
++        @Override
++        public void onStopped() {
++        }
++    }
++
++    private static final int VIRTUAL_DISPLAY_FLAG_SECURE = 1 << 2;
++    private static final int VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR = 1 << 4;
++
++    public VirtualDisplay createSecureVirtualDisplay(String name, int width, int height, int densityDpi, int displayIdToMirror,
++            Surface surface) throws Exception {
++        Class<?> configClass = Class.forName("android.hardware.display.VirtualDisplayConfig");
++        Class<?> builderClass = Class.forName("android.hardware.display.VirtualDisplayConfig$Builder");
++        Object builder = builderClass.getConstructor(String.class, int.class, int.class, int.class)
++                .newInstance(name, width, height, densityDpi);
++        builderClass.getMethod("setFlags", int.class)
++                .invoke(builder, VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR | VIRTUAL_DISPLAY_FLAG_SECURE);
++        builderClass.getMethod("setSurface", Surface.class).invoke(builder, surface);
++        builderClass.getMethod("setDisplayIdToMirror", int.class).invoke(builder, displayIdToMirror);
++        Object config = builderClass.getMethod("build").invoke(builder);
++
++        Class<?> dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
++        Object dmg = dmgClass.getMethod("getInstance").invoke(null);
++        Object callback = new SecureDisplayCallback();
++
++        Class<?> contextClass = Class.forName("android.content.Context");
++        Class<?> projectionClass = Class.forName("android.media.projection.MediaProjection");
++        Class<?> executorClass = java.util.concurrent.Executor.class;
++        Method create = dmgClass.getMethod("createVirtualDisplay", contextClass, projectionClass, configClass,
++                VirtualDisplay.Callback.class, executorClass);
++        return (VirtualDisplay) create.invoke(dmg, com.genymobile.scrcpy.FakeContext.get(), null, config, callback,
++                DIRECT_EXECUTOR);
++    }
++
+     private Method getCreateVirtualDisplayMethod() throws NoSuchMethodException {
+         if (createVirtualDisplayMethod == null) {
+             createVirtualDisplayMethod = android.hardware.display.DisplayManager.class

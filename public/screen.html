@@ -290,6 +290,34 @@
                 <div class="field__hint" id="controlHint" data-i18n="control_hint"></div>
             </section>
 
+            <!-- capture mode (experimental root privileged capture) -->
+            <section class="drawer-section">
+                <div class="drawer-section__title">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-shield"></use>
+                    </svg>
+                    <span data-i18n="capture_mode_title">屏幕采集模式</span>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qCaptureMode" data-i18n="capture_mode_label">采集模式</label>
+                    <div class="drawer-row__control">
+                        <select class="select" id="qCaptureMode">
+                            <option value="standard" data-i18n="capture_standard">标准（兼容性最好）</option>
+                            <option value="root" data-i18n="capture_root">Root 特权（实验性）</option>
+                            <option value="auto" data-i18n="capture_auto">自动</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="field__hint" id="captureModeHint">—</div>
+                <div class="row row--wrap">
+                    <button class="btn btn--sm" type="button" id="captureModeProbe"
+                        data-i18n="capture_probe">重新检测 Root 能力</button>
+                </div>
+                <div class="field__hint" data-i18n="capture_mode_desc">
+                    Root 特权模式要求目标设备已通过 KernelSU / Magisk / APatch 向 ADB 授予 Root，并会以系统 uid 1000 运行采集进程以显示 FLAG_SECURE 页面；不保证所有 Android 版本/ROM 支持，失败会自动回退标准模式。
+                </div>
+            </section>
+
             <!-- stream quality -->
             <section class="drawer-section">
                 <div class="drawer-section__title">

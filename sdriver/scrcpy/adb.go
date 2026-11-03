@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 	"webscreen/utils"
@@ -111,6 +112,75 @@ func isAllDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+// CaptureProbe describes whether the device can host privileged capture.
+type CaptureProbe struct {
+	RootAvailable       bool   `json:"root_available"`
+	SystemUIDAvailable  bool   `json:"system_uid_available"`
+	SuDetail            string `json:"su_detail,omitempty"`
+	AndroidSDK          int    `json:"android_sdk,omitempty"`
+	SELinux             string `json:"selinux,omitempty"`
+	SecureCaptureReason string `json:"secure_capture_reason,omitempty"`
+}
+
+// ProbeSecureCapture checks whether the server can be launched as AID_SYSTEM
+// (uid 1000). DisplayManagerService.createVirtualDisplayInternal() only permits
+// a SECURE mirror virtual display for SYSTEM_UID (or a holder of the signature
+// permission CAPTURE_SECURE_VIDEO_OUTPUT), so uid 0/root is NOT sufficient -
+// this is exactly why rscrcpy launches the server with "su 1000".
+func (c *ADBClient) ProbeSecureCapture(timeout time.Duration) CaptureProbe {
+	out := CaptureProbe{}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	run := func(args ...string) string {
+		s, _ := c.execCapture(ctx, args...)
+		return strings.TrimSpace(s)
+	}
+	// root availability (su works at all)
+	rootOut := run("shell", "su", "-c", "id")
+	out.RootAvailable = strings.Contains(rootOut, "uid=0")
+	// the decisive check: can we run as uid 1000?
+	sysOut := run("shell", "su", "1000", "-c", "id")
+	out.SystemUIDAvailable = strings.Contains(sysOut, "uid=1000")
+	out.SuDetail = sysOut
+	if !out.SystemUIDAvailable {
+		if rootOut == "" {
+			out.SecureCaptureReason = "su is not available (device not rooted or root not granted to adb)"
+		} else if strings.Contains(sysOut, "uid=0") {
+			out.SecureCaptureReason = "su ignores the requested uid; cannot run as system uid 1000"
+		} else {
+			out.SecureCaptureReason = "cannot run as system uid 1000: " + sysOut
+		}
+	}
+	if sdk := run("shell", "getprop", "ro.build.version.sdk"); sdk != "" {
+		if v, err := strconv.Atoi(sdk); err == nil {
+			out.AndroidSDK = v
+		}
+	}
+	out.SELinux = run("shell", "getenforce")
+	if out.SystemUIDAvailable {
+		out.SecureCaptureReason = ""
+	}
+	return out
+}
+
+// StartScrcpyServerAsSystem starts the server as AID_SYSTEM (uid 1000), which
+// is required for FLAG_SECURE capture (secure mirror virtual display).
+func (c *ADBClient) StartScrcpyServerAsSystem(options map[string]string) error {
+	cmdStr := toScrcpyCommand(options)
+	quoted := "'" + strings.ReplaceAll(cmdStr, "'", `'\''`) + "'"
+	go func() {
+		time.Sleep(time.Second * 2) // let the reverse tunnel settle
+		log.Printf("[scrcpy] starting PRIVILEGED scrcpy server (su 1000): %s", cmdStr)
+		if err := c.adb("shell", "su 1000 -c "+quoted); err != nil {
+			log.Printf("[scrcpy] privileged scrcpy server exited with error: %v", err)
+			return
+		}
+		log.Println("[scrcpy] privileged scrcpy server exited normally")
+	}()
+	return nil
 }
 
 // Push 将本地文件推送到设备上

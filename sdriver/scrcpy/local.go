@@ -185,7 +185,16 @@ func (da *ScrcpyDriver) startLocalScrcpyServer(options map[string]string) error 
 	}
 	cmdStr := fmt.Sprintf("CLASSPATH=%s ANDROID_ROOT=/system ANDROID_DATA=/data TMPDIR=%s %s %s",
 		shellQuote(classpath), LOCAL_WORK_DIR, appProcessPath(), strings.Join(argv, " "))
-	log.Printf("[scrcpy] starting local scrcpy server: %s", cmdStr)
+	if da.secureCapture {
+		// Privileged capture: run the server as AID_SYSTEM (uid 1000). The
+		// on-device webscreen process is root, so it can ask su for the switch;
+		// DisplayManagerService only allows the SECURE mirror display for uid
+		// 1000 (root uid 0 is rejected with a SecurityException).
+		cmdStr = "su 1000 -c " + shellQuote(cmdStr)
+		log.Printf("[scrcpy] starting PRIVILEGED local scrcpy server (su 1000): %s", cmdStr)
+	} else {
+		log.Printf("[scrcpy] starting local scrcpy server: %s", cmdStr)
+	}
 
 	cmd := exec.CommandContext(da.ctx, "/system/bin/sh", "-c", cmdStr)
 	cmd.Env = os.Environ()
@@ -215,6 +224,24 @@ func (da *ScrcpyDriver) startLocalScrcpyServer(options map[string]string) error 
 
 	return nil
 }
+
+// probeSecureCaptureLocal checks the su-1000 capability on the device itself.
+func probeSecureCaptureLocal() CaptureProbe {
+	p := CaptureProbe{}
+	out, _ := exec.Command("/system/bin/sh", "-c", "su 1000 -c id").CombinedOutput()
+	p.SystemUIDAvailable = strings.Contains(string(out), "uid=1000")
+	p.SuDetail = strings.TrimSpace(string(out))
+	if p.SystemUIDAvailable {
+		return p
+	}
+	rootOut, _ := exec.Command("/system/bin/sh", "-c", "su -c id").CombinedOutput()
+	p.RootAvailable = strings.Contains(string(rootOut), "uid=0")
+	p.SecureCaptureReason = "su 1000 (AID_SYSTEM) is not available: " + strings.TrimSpace(string(out))
+	return p
+}
+
+// ProbeSecureCaptureLocal is the on-device variant of the capability probe.
+func ProbeSecureCaptureLocal() CaptureProbe { return probeSecureCaptureLocal() }
 
 // stopLocalServer stops the locally started scrcpy server.
 func (da *ScrcpyDriver) stopLocalServer() {
