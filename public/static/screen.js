@@ -990,12 +990,12 @@
     dom.btnScreenState.addEventListener('click', toggleScreenState);
     dom.drawerBackdrop.addEventListener('click', closeDrawer);
     dom.btnScreenshot.addEventListener('click', takeScreenshot);
-    dom.btnClipboard.addEventListener('click', function () {
-      if (window.WSClipboard) window.WSClipboard.openPanel();
-    });
-    dom.btnVirtualKeyboard.addEventListener('click', function () {
-      if (window.WSVirtualKeyboard) window.WSVirtualKeyboard.toggle();
-    });
+    // NOTE: btnClipboard and btnVirtualKeyboard are owned by their capability
+    // modules (capabilities/clipboard.js, capabilities/uhid_keyboard.js), which
+    // bind their own click handlers at init. Binding them here as well made one
+    // click run the handler twice: the virtual keyboard is a *toggle*, so it
+    // opened and immediately closed again ("clicking the keyboard does nothing")
+    // and the clipboard opened two stacked dialogs.
     dom.btnZoomIn.addEventListener('click', function () { setZoom(state.zoom + 0.25); });
     dom.btnZoomOut.addEventListener('click', function () { setZoom(state.zoom - 0.25); });
     dom.btnZoomFit.addEventListener('click', function () { setZoom(1); });

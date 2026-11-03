@@ -105,6 +105,9 @@ func (sd *ScrcpyDriver) Stop() {
 	if sd.localMode {
 		sd.stopLocalServer()
 	} else {
+		// Stop the remote server explicitly: relying on scrcpy's own cleanup
+		// left orphan encoders behind on every abrupt session end.
+		sd.adbClient.KillScrcpyServer()
 		sd.adbClient.Stop()
 	}
 	sd.cancel()

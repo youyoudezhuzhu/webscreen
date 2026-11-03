@@ -61,6 +61,8 @@ else
 	printf 'E2E:      disabled (set WEBScreen_E2E_DEVICE=<adb serial> to run it)\n'
 fi
 
+step "frontend binding check (one click owner per button)" ./scripts/check-frontend-bindings.sh || true
+
 step "go vet ./..." go vet ./... || true
 
 # The E2E test is run separately so its SKIP is visible in the summary instead

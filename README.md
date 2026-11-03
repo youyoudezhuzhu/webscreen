@@ -16,6 +16,15 @@
 
 ## 🚀 1.4.0 / 1.4.1：从「能用的投屏工具」到「可靠的远程控制平台」
 
+> **1.4.2 修复（重要）**：
+> 1. **虚拟键盘点击无反应 / 剪贴板弹两个窗** —— 根因是同一个按钮被 `screen.js` 与对应
+>    capability 模块**各绑定了一次 click**；虚拟键盘是 toggle，双触发等于「打开后立刻关闭」。
+>    已移除重复绑定，新增 `scripts/check-frontend-bindings.sh` 静态守卫（故意注入错误验证过
+>    它会变红），并纳入 `scripts/test-all.sh`。
+> 2. **会话结束后远端 scrcpy server 残留** —— 浏览器关闭后，远端 `app_process` 有时不退出，
+>    持续占用编码器（耗电/发热）并留下幽灵输入设备 `webscreen Virtual Keyboard`。现在
+>    `driver.Stop()` 会按本会话唯一的 `scid` 精确杀掉该远端进程（不会误伤其它 scrcpy 会话）。
+>
 > **1.4.1 修复（重要）**：1.4.0 为防跨站 WebSocket 劫持引入的 Origin 严格校验，会误伤
 > 通过**飞牛远程访问 / cloudflared / nginx 等反代**访问的场景（Host 被改写 → `/screen/ws` 403 →
 > 画面一直「正在重连」）。1.4.1 已区分「同机反代」与「真正的跨站攻击」，并补充了拒绝原因日志与

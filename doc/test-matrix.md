@@ -50,7 +50,9 @@
 | Docker 配置与 PIN 参数处理 | ✅ 已验证（配置层） | `docker compose config` 解析通过；entrypoint PIN 逻辑模拟：`PIN=DISABLED`/空 → `-no-auth`，`PIN=123456` → `-pin 123456`（修复了原来把 DISABLED 传给 `-pin` 导致启动即崩的 P0） |
 | Docker 镜像实际构建/启动 | ❌ 未验证 | 完整镜像含 Ubuntu+Xorg+Sway，体积大；未在本环境构建运行 |
 | 前端 `/console`、`/screen/:id`、`/unlock`：页面加载、无 CDN 依赖、运行时错误 | ✅ 已验证（无头 Chromium + 真机数据） | Playwright + Chromium 加载三个页面：**pageerror 0 / console error 0**，`externalRequests: []`（确认无 CDN）；工作台真实链路出画面（`Connected · 1080x2640 · FPS · RTT`）；解锁页错误 PIN `leftTries=4`、正确 PIN 跳转 `/console`；About 显示 `AGPL-3.0` |
-| 前端：触屏/物理键盘/UHID 实际输入、坐标映射的真人操作手感、虚拟键盘组合键 | ❌ 未验证 | 协议包与既有实现一致，但需人工在真机浏览器逐项操作确认 |
+| 虚拟键盘：单击打开面板、按键注入到设备 | ✅ 已验证（无头 Chromium + 真机） | 修复「按钮被两处绑定导致 toggle 双触发」后：单击即 `#virtual-keyboard.vk-visible`（72 键）；按 `a`+`Enter` 后 `/api/diagnostics` 的 `agent.control_events` 0→5；设备侧 `dumpsys input` 出现 `webscreen Virtual Keyboard`（UHID 设备真实创建） |
+| 会话结束清理：远端 scrcpy server 与 UHID 设备 | ✅ 已验证（真机） | 浏览器关闭后：`ps -A \| grep com.genymobile.scrcpy` = 0、`dumpsys input \| grep 'webscreen Virtual Keyboard'` = 0；服务端日志 `killed remote scrcpy server [pid...] for scid=...` |
+| 前端：触屏/物理键盘的实际手感、坐标映射真人操作、虚拟键盘组合键语义 | ❌ 未验证 | 需人工在真机浏览器逐项操作确认 |
 | 前端：文件上传/重命名/删除/APK 安装的实际写操作 | ⚠️ 部分验证 | 只读验证了真实 `/sdcard` 列表；写操作有二次确认与后端错误透出，未实际执行 |
 | 设置页关闭 PIN 的二次确认交互 | ❌ 未验证 | 属前端交互（后端接口已由 #8 覆盖） |
 

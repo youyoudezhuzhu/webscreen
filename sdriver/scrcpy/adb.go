@@ -33,6 +33,86 @@ func (c *ADBClient) Stop() {
 	c.cancel() // 这会触发所有绑定了该 ctx 的命令被 Kill
 }
 
+// KillScrcpyServer terminates the remote scrcpy server of THIS session.
+//
+// scrcpy starts with cleanup=true, whose helper process is supposed to exit when
+// the client disconnects - but when the host side is torn down abruptly (session
+// ended, browser closed, agent rebuilt) the adb shell channel is not always
+// closed in time and the server keeps running: it keeps the encoder busy
+// (battery/CPU) and leaves a phantom "webscreen Virtual Keyboard" UHID device
+// behind. Killing by the session's unique scid is precise: it never touches a
+// scrcpy server started by another tool or another session.
+func (c *ADBClient) KillScrcpyServer() {
+	if c.scid == "" {
+		return
+	}
+	// Fresh context: c.ctx is (being) cancelled at this point.
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	// Resolve the PID on the host side instead of `pkill -f <pattern>`: pkill
+	// would match its own command line (it contains the pattern) and kill
+	// itself (exit 143), and a shell-quoted regex is fragile across ROM shells.
+	out, err := c.execCapture(ctx, "shell", "ps", "-A", "-o", "PID,ARGS")
+	if err != nil {
+		log.Printf("[scrcpy] cannot list device processes to clean up scid=%s: %v", c.scid, err)
+		return
+	}
+	needle := "scid=" + c.scid
+	pids := make([]string, 0, 2)
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, "com.genymobile.scrcpy.Server") || !strings.Contains(line, needle) {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) > 0 && isAllDigits(fields[0]) {
+			pids = append(pids, fields[0])
+		}
+	}
+	if len(pids) == 0 {
+		// scrcpy's own cleanup already handled it - the normal case.
+		return
+	}
+	killArgs := append([]string{"shell", "kill", "-9"}, pids...)
+	if err := c.execCaptureErr(ctx, killArgs...); err != nil {
+		log.Printf("[scrcpy] killing remote scrcpy server %v for scid=%s failed: %v", pids, c.scid, err)
+		return
+	}
+	log.Printf("[scrcpy] killed remote scrcpy server %v for scid=%s", pids, c.scid)
+}
+
+// execCapture runs adb with args and returns its stdout.
+func (c *ADBClient) execCapture(ctx context.Context, args ...string) (string, error) {
+	adbPath, err := utils.GetADBPath()
+	if err != nil {
+		return "", err
+	}
+	if c.deviceSerial != "" {
+		args = append([]string{"-s", c.deviceSerial}, args...)
+	}
+	cmd := exec.CommandContext(ctx, adbPath, args...)
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+// execCaptureErr runs adb and ignores the output.
+func (c *ADBClient) execCaptureErr(ctx context.Context, args ...string) error {
+	_, err := c.execCapture(ctx, args...)
+	return err
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // Push 将本地文件推送到设备上
 func (c *ADBClient) PushScrcpyServer(localPath string, remotePath string) error {
 	if c.remotePath == "" {
