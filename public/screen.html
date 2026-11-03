@@ -1,187 +1,492 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN" data-theme="dark">
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#17181c">
     <title>WebScreen</title>
     <link rel="manifest" href="/static/manifest.json">
-    <link rel="stylesheet" href="/static/screen.css">
+    <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/app.css">
     <script src="/static/i18n.js"></script>
-    <script src="/static/ui.js" defer></script>
-    <script src="/static/connect.js" defer></script>
-    <script src="/static/fullscreen.js" defer></script>
-    <script src="/static/screen.js" defer></script>
-    <!-- 黑屏（隐私保护）与硬件按键（音量/电源/返回等）：静态加载，不依赖 WebRTC
-         能力协商 —— 挂在 updateUIBasedOnCapabilities 里时，若该回调未触发（或链上
-         前一个脚本加载失败），按钮就会存在但没有事件处理器，点了毫无反应。 -->
-    <script src="/static/capabilities/backlight.js" defer></script>
-    <script src="/static/capabilities/uhid_volume.js" defer></script>
+    <script src="/static/core.js" defer></script>
+    <script src="/static/protocol.js" defer></script>
+    <!-- Input capabilities are always loaded (small, self-registering); each one
+         is only initialised after the server reports the negotiated caps. -->
+    <script src="/static/capabilities/touch.js" defer></script>
+    <script src="/static/capabilities/keyboard.js" defer></script>
+    <script src="/static/capabilities/scroll.js" defer></script>
     <script src="/static/capabilities/buttons.js" defer></script>
-    <!-- <script src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js' defer></script>
-    <script src="/static/video_translate.js" defer></script> -->
+    <script src="/static/capabilities/clipboard.js" defer></script>
+    <script src="/static/capabilities/backlight.js" defer></script>
+    <script src="/static/capabilities/keep_screen_on.js" defer></script>
+    <script src="/static/capabilities/linux_mouse.js" defer></script>
+    <script src="/static/capabilities/uhid_mouse.js" defer></script>
+    <script src="/static/capabilities/uhid_keyboard.js" defer></script>
+    <script src="/static/capabilities/uhid_volume.js" defer></script>
+    <script src="/static/capabilities/uhid_gamepad.js" defer></script>
+    <script src="/static/files.js" defer></script>
+    <script src="/static/session.js" defer></script>
+    <script src="/static/screen.js" defer></script>
 </head>
 
-<body>
-    <div class="main-container">
-        <div class="video-container">
-            <video id="remoteVideo" autoplay muted playsinline></video>
-        </div>
-        <div class="controls-container">
-            <a href="/console" class="control-btn" data-i18n-title="device_manager" title="设备管理"
-                style="text-decoration: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
+<body class="screen-page">
+    <div class="wb" id="wb">
+        <!-- ---------------------------------------------------------------- top bar -->
+        <header class="wb-topbar" id="topbar">
+            <a class="btn btn--icon btn--subtle" id="btnBackConsole" href="/console"
+                data-i18n-title="back_to_devices" aria-label="Back to devices">
+                <svg class="icon icon--18" aria-hidden="true">
+                    <use href="/static/icons.svg#i-back"></use>
                 </svg>
             </a>
-            <button onclick="start()" class="control-btn primary" data-i18n-title="reconnect" title="连接(重新连接)">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+            <div class="wb-title-wrap">
+                <div class="wb-device-name" id="deviceName">WebScreen</div>
+                <div class="wb-device-sub" id="deviceSub"></div>
+            </div>
+            <div class="wb-chips" id="wbChips">
+                <span class="wb-chip wb-chip--state" id="connChip">
+                    <span class="status-dot status-dot--warning status-dot--pulse" id="connDot"></span>
+                    <span id="connText" data-i18n="conn_connecting">正在连接…</span>
+                </span>
+                <span class="wb-chip wb-chip--optional" id="latencyChip" hidden>
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-speed"></use>
+                    </svg>
+                    <span id="latencyText">—</span>
+                </span>
+                <span class="wb-chip wb-chip--optional" id="qualityChip" hidden>
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-resolution"></use>
+                    </svg>
+                    <span id="qualityText">—</span>
+                </span>
+                <span class="wb-chip wb-chip--optional" id="controlChip" hidden>
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-shield"></use>
+                    </svg>
+                    <span id="controlChipText">—</span>
+                </span>
+            </div>
+            <button class="btn btn--sm wb-retry" id="btnRetry" hidden>
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-reconnect"></use>
+                </svg>
+                <span data-i18n="retry_now">立即重试</span>
+            </button>
+            <button class="btn btn--icon btn--subtle" id="btnFullscreen" data-i18n-title="fullscreen_on"
+                aria-label="Fullscreen">
+                <svg class="icon icon--18" aria-hidden="true">
+                    <use href="/static/icons.svg#i-fullscreen"></use>
                 </svg>
             </button>
-            <button onclick="fullscreenPlayer()" class="control-btn" data-i18n-title="fullscreen" title="全屏">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" />
+            <button class="btn btn--icon btn--subtle" id="btnDrawer" data-i18n-title="advanced_settings"
+                aria-label="Advanced settings">
+                <svg class="icon icon--18" aria-hidden="true">
+                    <use href="/static/icons.svg#i-settings"></use>
                 </svg>
             </button>
-            <div class="separator feature-android-buttons" style="display: none;"></div>
-            <button id="volumeUpButton" class="control-btn feature-android-buttons"
-                data-i18n-title="volume_up" title="volume up" style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
+        </header>
+
+        <!-- ------------------------------------------------------------------ stage -->
+        <div class="wb-stage" id="stage">
+            <div class="stage-viewport" id="stageViewport">
+                <video id="remoteVideo" autoplay muted playsinline></video>
+            </div>
+            <audio id="remoteAudio" autoplay></audio>
+
+            <div class="stage-placeholder" id="stagePlaceholder">
+                <div class="stage-placeholder__card">
+                    <div class="spinner spinner--lg" id="placeholderSpinner"></div>
+                    <div class="stage-placeholder__title" id="placeholderTitle" data-i18n="conn_connecting">正在连接…
+                    </div>
+                    <div class="stage-placeholder__desc" id="placeholderDesc"></div>
+                    <button class="btn btn--primary" id="placeholderRetry" hidden data-i18n="retry_now">立即重试</button>
+                </div>
+            </div>
+
+            <div class="conn-overlay" id="connOverlay" hidden>
+                <div class="conn-overlay__card">
+                    <div class="spinner spinner--lg" id="overlaySpinner"></div>
+                    <div class="conn-overlay__title" id="overlayTitle"></div>
+                    <div class="conn-overlay__desc" id="overlayDesc"></div>
+                    <div class="row row--wrap" style="justify-content:center">
+                        <button class="btn btn--primary" id="overlayRetry" data-i18n="retry_now">立即重试</button>
+                        <a class="btn" href="/console" data-i18n="back_to_devices">返回设备中心</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="stage-hud" id="hud">
+                <span class="wb-chip" id="hudFps"><span data-i18n="fps">FPS</span> <span id="hudFpsValue">—</span></span>
+                <span class="wb-chip" id="hudBitrate"><span data-i18n="bitrate">码率</span> <span
+                        id="hudBitrateValue">—</span></span>
+                <span class="wb-chip" id="hudRtt"><span data-i18n="rtt">RTT</span> <span id="hudRttValue">—</span></span>
+            </div>
+
+            <div class="stage-controls" id="stageControls">
+                <button class="btn btn--icon btn--sm" id="btnZoomOut" data-i18n-title="zoom_out"
+                    aria-label="Zoom out">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-zoom-out"></use>
+                    </svg>
+                </button>
+                <button class="btn btn--sm" id="zoomLabel" data-i18n-title="zoom">100%</button>
+                <button class="btn btn--icon btn--sm" id="btnZoomIn" data-i18n-title="zoom_in" aria-label="Zoom in">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-zoom-in"></use>
+                    </svg>
+                </button>
+                <button class="btn btn--icon btn--sm" id="btnZoomFit" data-i18n-title="zoom_fit"
+                    aria-label="Fit">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-fit"></use>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- -------------------------------------------------------------- action bar -->
+        <footer class="wb-actionbar" id="actionbar" role="toolbar" aria-label="Android controls">
+            <button class="action-btn" type="button" data-key-action="back">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-back"></use>
                 </svg>
+                <span data-i18n="key_back">返回</span>
             </button>
-            <button id="volumeDownButton" class="control-btn feature-android-buttons"
-                data-i18n-title="volume_down" title="volume down" style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z" />
+            <button class="action-btn" type="button" data-key-action="home">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-home"></use>
                 </svg>
+                <span data-i18n="key_home">主页</span>
             </button>
-            <button id="powerButton" class="control-btn feature-android-buttons"
-                data-i18n-title="power" title="power" style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M13 3h-2v10h2V3zm4.83 2.17l-1.42 1.42C17.99 7.86 19 9.81 19 12c0 3.87-3.13 7-7 7s-7-3.13-7-7c0-2.19 1.01-4.14 2.58-5.42L6.17 5.17C4.23 6.82 3 9.26 3 12c0 4.97 4.03 9 9 9s9-4.03 9-9c0-2.74-1.23-5.18-3.17-6.83z" />
+            <button class="action-btn" type="button" data-key-action="recents">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-recents"></use>
                 </svg>
+                <span data-i18n="key_recents">多任务</span>
             </button>
-            <div class="separator feature-control" style="display: none;"></div>
-            <button id="backButton" class="control-btn feature-android-buttons" data-i18n-title="back" title="back"
-                style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
+            <div class="action-sep"></div>
+            <button class="action-btn" type="button" data-key-action="power">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-power"></use>
                 </svg>
+                <span data-i18n="key_power">电源</span>
             </button>
-            <button id="homeButton" class="control-btn feature-android-buttons" data-i18n-title="home" title="home"
-                style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
+            <button class="action-btn" type="button" data-key-action="lock">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-lock"></use>
                 </svg>
+                <span data-i18n="key_lock">锁屏</span>
             </button>
-            <button id="menuButton" class="control-btn feature-android-buttons" data-i18n-title="menu" title="menu"
-                style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" />
+            <div class="action-sep"></div>
+            <button class="action-btn" type="button" data-key-action="volume_down">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-volume-down"></use>
                 </svg>
+                <span data-i18n="key_volume_down">音量 −</span>
             </button>
-            <div class="separator feature-control" style="display: none;"></div>
-            <button id="rotateButton" class="control-btn feature-android-buttons" data-i18n-title="rotate" title="rotate"
-                style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="9" y="6" width="6" height="12" rx="1" />
-                    <path d="M5 10a7 7 0 0 1 7-7" />
-                    <polyline points="8 3 12 3 12 7" />
-                    <path d="M19 14a7 7 0 0 1-7 7" />
-                    <polyline points="16 21 12 21 12 17" />
+            <button class="action-btn" type="button" data-key-action="volume_up">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-volume-up"></use>
                 </svg>
+                <span data-i18n="key_volume_up">音量 +</span>
             </button>
-            <!-- <button onclick="getClipboard()" class="control-btn feature-clipboard" title="获取剪贴板 (Device -> Browser)" style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M19 2h-4.18C14.4.84 13.3 0 12 0c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z"/></svg>
-            </button> -->
-            <button id="setClipboardButton"
-                class="control-btn feature-clipboard" data-i18n-title="set_clipboard" title="set clipboard (Browser -> Device)"
-                style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" />
+            <button class="action-btn" type="button" data-key-action="mute">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-mute"></use>
                 </svg>
+                <span data-i18n="key_mute">静音</span>
             </button>
-            <button id="backlightToggleBtn" class="control-btn" data-i18n-title="screen_off"
-                title="黑屏（隐私保护：屏幕不显示，串流与触控照常）">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z" />
+            <div class="action-sep"></div>
+            <button class="action-btn" type="button" id="btnRotate" data-key-action="rotate">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-rotate"></use>
                 </svg>
+                <span data-i18n="key_rotate">旋转</span>
             </button>
-            <div class="separator feature-uhid" style="display: none;"></div>
-            <button class="control-btn feature-uhid" id="uhidToggleBtn"
-                data-i18n-title="uhid_mouse" title="UHID Mouse" style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M13 1.07V9h7c0-4.08-3.05-7.44-7-7.93zM4 15c0 4.42 3.58 8 8 8s8-3.58 8-8v-4H4v4zm7-13.93C7.05 1.56 4 4.92 4 9h7V1.07z" />
+            <button class="action-btn" type="button" id="btnScreenshot">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-screenshot"></use>
                 </svg>
+                <span data-i18n="key_screenshot">截图</span>
             </button>
-            <button class="control-btn feature-uhid" id="uhidKeyboardToggleBtn"
-                data-i18n-title="uhid_keyboard" title="UHID Keyboard" style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z" />
+            <button class="action-btn" type="button" id="btnClipboard">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-clipboard"></use>
                 </svg>
+                <span data-i18n="key_clipboard">剪贴板</span>
             </button>
-            <button class="control-btn feature-uhid" id="uhidGamepadToggleBtn"
-                data-i18n-title="uhid_gamepad" title="UHID Gamepad" style="display: none;">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path
-                        d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z" />
+            <button class="action-btn" type="button" id="btnVirtualKeyboard">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-keyboard"></use>
+                </svg>
+                <span data-i18n="key_keyboard">键盘</span>
+            </button>
+            <button class="action-btn" type="button" id="btnFullscreenBottom">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-fullscreen"></use>
+                </svg>
+                <span data-i18n="key_fullscreen">全屏</span>
+            </button>
+            <div class="action-sep"></div>
+            <button class="action-btn" type="button" id="btnDrawerBottom">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-settings"></use>
+                </svg>
+                <span data-i18n="advanced">高级</span>
+            </button>
+        </footer>
+    </div>
+
+    <!-- ------------------------------------------------------------- advanced drawer -->
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <aside class="wb-drawer" id="drawer" role="dialog" aria-modal="false" aria-labelledby="drawerTitle"
+        aria-hidden="true">
+        <div class="wb-drawer__head">
+            <span class="wb-drawer__title" id="drawerTitle" data-i18n="advanced_settings">高级设置</span>
+            <div class="drawer-tabs" id="drawerTabs" role="tablist">
+                <button class="drawer-tab" type="button" id="drawerTabSettings" role="tab" aria-selected="true"
+                    data-i18n="advanced_settings">高级设置</button>
+                <button class="drawer-tab" type="button" id="drawerTabFiles" role="tab" aria-selected="false"
+                    data-i18n="files">文件</button>
+            </div>
+            <button class="btn btn--icon btn--subtle" id="drawerClose" data-i18n-title="close_panel"
+                aria-label="Close panel">
+                <svg class="icon" aria-hidden="true">
+                    <use href="/static/icons.svg#i-close"></use>
                 </svg>
             </button>
         </div>
-    </div>
-    <script>
-        window.MANNUAL_ROTATE = false
+        <div class="wb-drawer__body">
+            <div class="drawer-pane" id="drawerPaneSettings" role="tabpanel">
+            <!-- control governance -->
+            <section class="drawer-section">
+                <div class="drawer-section__title">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-shield"></use>
+                    </svg>
+                    <span data-i18n="control_mode">控制模式</span>
+                </div>
+                <div class="drawer-row">
+                    <span class="drawer-row__label" id="controlStateText">—</span>
+                    <div class="drawer-row__control">
+                        <button class="btn btn--sm" id="controlTakeBtn" data-i18n="control_take">取得控制权</button>
+                        <button class="btn btn--sm" id="controlReleaseBtn" data-i18n="control_release"
+                            hidden>释放控制权</button>
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <span class="drawer-row__label" data-i18n="control_mode">控制模式</span>
+                    <div class="drawer-row__control">
+                        <select class="select" id="controlModeSelect">
+                            <option value="multi" data-i18n="control_multi">多人可控制</option>
+                            <option value="single" data-i18n="control_single">单控制者</option>
+                            <option value="readonly" data-i18n="control_readonly">只读</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="field__hint" id="controlHint" data-i18n="control_hint"></div>
+            </section>
 
-        // Debounce/Throttle check
-        let checkTimeout;
-        function triggerCheck() {
-            clearTimeout(checkTimeout);
-            checkTimeout = setTimeout(checkOrientation, 1000);
-        }
+            <!-- stream quality -->
+            <section class="drawer-section">
+                <div class="drawer-section__title">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-video"></use>
+                    </svg>
+                    <span data-i18n="stream_quality">串流画质</span>
+                </div>
+                <div class="row row--wrap" id="qualityPresets">
+                    <button class="chip" type="button" data-preset="smooth" data-i18n="quality_smooth">流畅</button>
+                    <button class="chip" type="button" data-preset="standard" data-i18n="quality_standard">标准</button>
+                    <button class="chip" type="button" data-preset="hd" data-i18n="quality_hd">高清</button>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qCodec" data-i18n="video_codec">编码格式</label>
+                    <div class="drawer-row__control">
+                        <select class="select" id="qCodec">
+                            <option value="h264">H.264</option>
+                            <option value="h265">H.265 / HEVC</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qEncoder" data-i18n="video_encoder">编码器</label>
+                    <div class="drawer-row__control">
+                        <select class="select" id="qEncoder">
+                            <option value="" data-i18n="auto">自动</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qBitrate" data-i18n="video_bit_rate">码率</label>
+                    <div class="drawer-row__control">
+                        <input class="input" id="qBitrate" type="text" inputmode="numeric" placeholder="8000000">
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qFps" data-i18n="max_fps">最大帧率</label>
+                    <div class="drawer-row__control">
+                        <input class="input" id="qFps" type="number" min="1" max="240" placeholder="60">
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qMaxSize" data-i18n="max_size">最大尺寸</label>
+                    <div class="drawer-row__control">
+                        <input class="input" id="qMaxSize" type="number" min="0" max="8192" placeholder="0">
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qAudio" data-i18n="audio_toggle">音频</label>
+                    <div class="drawer-row__control">
+                        <input class="switch" id="qAudio" type="checkbox">
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qLowLatency" data-i18n="low_latency">低延迟模式</label>
+                    <div class="drawer-row__control">
+                        <input class="switch" id="qLowLatency" type="checkbox">
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="qCompat" data-i18n="compat_mode">兼容模式</label>
+                    <div class="drawer-row__control">
+                        <input class="switch" id="qCompat" type="checkbox">
+                    </div>
+                </div>
+                <button class="btn btn--primary" id="qApply" style="width:100%" data-i18n="apply_and_reconnect">
+                    应用并重连</button>
+            </section>
 
-        window.addEventListener('resize', triggerCheck);
+            <!-- live metrics -->
+            <section class="drawer-section">
+                <div class="drawer-section__title">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-pulse"></use>
+                    </svg>
+                    <span data-i18n="metrics_live">实时指标</span>
+                </div>
+                <div class="metric-grid">
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="rtt">RTT</div>
+                        <div class="metric__value" id="mRtt">—</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="jitter">抖动</div>
+                        <div class="metric__value" id="mJitter">—</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="packet_loss">丢包率</div>
+                        <div class="metric__value" id="mLoss">—</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="fps">FPS</div>
+                        <div class="metric__value" id="mFps">—</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="bitrate">码率</div>
+                        <div class="metric__value" id="mBitrate">—</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="video_resolution">分辨率</div>
+                        <div class="metric__value" id="mRes">—</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="frames_decoded">已解码帧</div>
+                        <div class="metric__value" id="mFrames">—</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="freeze_count">冻结次数</div>
+                        <div class="metric__value" id="mFreeze">—</div>
+                    </div>
+                    <div class="metric">
+                        <div class="metric__label" data-i18n="audio_bitrate">音频码率</div>
+                        <div class="metric__value" id="mAudio">—</div>
+                    </div>
+                </div>
+                <div class="field__hint" id="statsNote" data-i18n="stats_note"></div>
+            </section>
 
-        function checkOrientation() {
-            if (window.MANNUAL_ROTATE) {
-                // console.log("Manual rotate detected, skipping auto-rotate.");
-                return;
-            }
-            const video = document.getElementById('remoteVideo');
-            if (!video.videoWidth || !video.videoHeight) return;
+            <!-- input & privacy -->
+            <section class="drawer-section">
+                <div class="drawer-section__title">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-mouse"></use>
+                    </svg>
+                    <span data-i18n="input_privacy">输入与隐私</span>
+                </div>
+                <div class="toggle-grid">
+                    <button class="toggle-tile" type="button" id="btnUhidMouse" aria-pressed="false">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="/static/icons.svg#i-mouse"></use>
+                        </svg>
+                        <span data-i18n="uhid_mouse">UHID 鼠标</span>
+                    </button>
+                    <button class="toggle-tile" type="button" id="btnUhidKeyboard" aria-pressed="false">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="/static/icons.svg#i-keyboard"></use>
+                        </svg>
+                        <span data-i18n="uhid_keyboard">UHID 键盘</span>
+                    </button>
+                    <button class="toggle-tile" type="button" id="btnUhidGamepad" aria-pressed="false">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="/static/icons.svg#i-gamepad"></use>
+                        </svg>
+                        <span data-i18n="uhid_gamepad">虚拟手柄</span>
+                    </button>
+                    <button class="toggle-tile" type="button" id="btnScreenOff" aria-pressed="false">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="/static/icons.svg#i-screen-off"></use>
+                        </svg>
+                        <span data-action-label data-i18n="screen_off">黑屏（隐私保护）</span>
+                    </button>
+                    <button class="toggle-tile" type="button" id="btnScreenState" aria-pressed="false">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="/static/icons.svg#i-power"></use>
+                        </svg>
+                        <span data-i18n="screen_state_off">熄屏</span>
+                    </button>
+                    <button class="toggle-tile" type="button" id="btnWakeLock" aria-pressed="true">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="/static/icons.svg#i-eye"></use>
+                        </svg>
+                        <span data-i18n="keep_awake">保持常亮</span>
+                    </button>
+                </div>
+                <div class="field__hint" id="wakeLockHint"></div>
+            </section>
 
-            const isPagePortrait = window.innerHeight > window.innerWidth;
-            const isVideoLandscape = video.videoWidth > video.videoHeight;
+            <!-- view -->
+            <section class="drawer-section">
+                <div class="drawer-section__title">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-fit"></use>
+                    </svg>
+                    <span data-i18n="view_options">视图</span>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="optAutoHide" data-i18n="auto_hide_toolbar">自动隐藏工具栏</label>
+                    <div class="drawer-row__control">
+                        <input class="switch" id="optAutoHide" type="checkbox" checked>
+                    </div>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="optHud" data-i18n="show_hud">显示统计浮层</label>
+                    <div class="drawer-row__control">
+                        <input class="switch" id="optHud" type="checkbox" checked>
+                    </div>
+                </div>
+                <a class="btn" href="/console#/diagnostics" data-i18n="nav_diagnostics">连接诊断</a>
+            </section>
+            </div><!-- /drawerPaneSettings -->
 
-            const isPageLandscape = window.innerWidth > window.innerHeight;
-            const isVideoPortrait = video.videoHeight > video.videoWidth;
-
-            if (isPagePortrait && isVideoLandscape) {
-                // console.log("Auto-rotating: Page Portrait, Video Landscape");
-                p = createRotatePacket();
-                sendButtonEvent(p);
-            } else if (isPageLandscape && isVideoPortrait) {
-                // console.log("Auto-rotating: Page Landscape, Video Portrait");
-                p = createRotatePacket();
-                sendButtonEvent(p);
-            }
-        }
-        window.onload = () => {
-            start()
-        }
-    </script>
-
-
+            <div class="drawer-pane" id="drawerPaneFiles" role="tabpanel" hidden>
+                <div id="filesRoot"></div>
+            </div>
+        </div>
+    </aside>
 </body>
 
 </html>

@@ -1,106 +1,79 @@
-(function() {
-const TYPE_SCROLL = 0x03; // scroll event
-const SCROLL_SCALE = 30; // 调整此值以改变滚动灵敏度
+/* ==========================================================================
+   Input capability: mouse wheel → scrcpy scroll events.
+   Single entry point: when the UHID relative mouse is enabled that module owns
+   the wheel, so a wheel tick is never sent twice (audit FE-16). Wheel deltas are
+   clamped to int16 and batched per animation frame.
+   ========================================================================== */
+(function () {
+  'use strict';
 
-// 使用 requestAnimationFrame 批量处理滚动事件
-let pendingScroll = { x: 0, y: 0, hScroll: 0, vScroll: 0 };
-let scrollRafScheduled = false;
-let lastScrollCoords = null;
+  const P = window.WSProto;
+  const DEFAULT_SENSITIVITY = 1;
 
-function sendPendingScroll() {
-    if (pendingScroll.hScroll !== 0 || pendingScroll.vScroll !== 0) {
-        const packet = createScrollPacket(
-            pendingScroll.x, 
-            pendingScroll.y, 
-            pendingScroll.hScroll, 
-            pendingScroll.vScroll
-        );
-        
-        // if (window.ws && window.ws.readyState === WebSocket.OPEN) {
-        //     window.ws.send(packet);
-        // }
-        sendDataChannelMessage(window.dataChannelUnordered, packet);
-        
-        // 重置累积的滚动量
-        pendingScroll.hScroll = 0;
-        pendingScroll.vScroll = 0;
+  let initialized = false;
+  let enabled = false;
+  let video = null;
+  let pending = { x: 0, y: 0, h: 0, v: 0, hasPoint: false };
+  let scheduled = false;
+
+  function canSend() {
+    return enabled && !(window.WSInput && window.WSInput.canSend === false);
+  }
+
+  function sensitivity() {
+    const settings = window.WSStore ? window.WSStore.getSettings() : null;
+    const raw = settings && Number(settings.scrollSensitivity);
+    const value = isFinite(raw) && raw > 0 ? raw : DEFAULT_SENSITIVITY;
+    return Math.max(0.2, Math.min(5, value));
+  }
+
+  function flush() {
+    scheduled = false;
+    if (!pending.h && !pending.v) return;
+    if (!pending.hasPoint) return;
+    if (!canSend()) { pending.h = 0; pending.v = 0; return; }
+    P.sendUnordered(P.scrollPacket(pending.x, pending.y, P.clampI16(pending.h), P.clampI16(pending.v), 0));
+    pending.h = 0;
+    pending.v = 0;
+  }
+
+  function onWheel(ev) {
+    if (!canSend()) return;
+    if (window.isUHIDMouseEnabled) return; // uhid_mouse.js handles the wheel
+    const point = P.getVideoPoint(ev.clientX, ev.clientY);
+    if (!point) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+
+    const scale = sensitivity() * 30;
+    pending.x = point.x;
+    pending.y = point.y;
+    pending.hasPoint = true;
+    // Normalise wheel units across deltaMode values, then clamp the total to
+    // the int16 range so a big trackpad flick cannot wrap to the reverse
+    // direction.
+    const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 400 : 1;
+    pending.h = P.clampI16(pending.h + Math.round(ev.deltaX * unit * scale));
+    pending.v = P.clampI16(pending.v + Math.round(-ev.deltaY * unit * scale));
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(flush);
     }
-}
+  }
 
-function getScreenCoordinates(clientX, clientY) {
-    // 使用缓存的矩形和缩放比例
-    if (!window.cachedRect.VideoRect) {
-        if (!updateVideoCache()) {
-            return null;
-        }
-    }
+  function init(options) {
+    if (initialized) return;
+    video = document.getElementById('remoteVideo');
+    if (!video) return;
+    initialized = true;
+    enabled = !!(options && options.canControl !== false);
+    video.addEventListener('wheel', onWheel, { passive: false });
+  }
 
-    const offsetX = clientX - window.cachedRect.VideoRect.left;
-    const offsetY = clientY - window.cachedRect.VideoRect.top;
+  function setEnabled(value) { enabled = !!value; if (!enabled) { pending.h = 0; pending.v = 0; } }
+  function destroy() { enabled = false; initialized = false; }
 
-    // 相对于视频内容区域的坐标
-    const contentX = offsetX - window.cachedRect.ContentRect.left;
-    const contentY = offsetY - window.cachedRect.ContentRect.top;
-
-    // 映射到视频源分辨率
-    const x = (contentX / window.cachedRect.ContentRect.width) * remoteVideo.videoWidth;
-    const y = (contentY / window.cachedRect.ContentRect.height) * remoteVideo.videoHeight;
-
-    // Clamp coordinates to be within video bounds
-    const clampedX = Math.max(0, Math.min(Math.round(x), remoteVideo.videoWidth));
-    const clampedY = Math.max(0, Math.min(Math.round(y), remoteVideo.videoHeight));
-
-    return { x: clampedX, y: clampedY };
-}
-
-const handleWheel = (event) => {
-    // 阻止默认的页面滚动行为
-    event.preventDefault();
-
-    const coords = getScreenCoordinates(event.clientX, event.clientY);
-    if (!coords) return;
-
-    // 缓存坐标位置，用于后续批量发送
-    lastScrollCoords = coords;
-    
-    // 增加滚动敏感度
-
-    // 累积滚动量
-    pendingScroll.x = coords.x;
-    pendingScroll.y = coords.y;
-    pendingScroll.hScroll += Math.round(event.deltaX * SCROLL_SCALE);
-    pendingScroll.vScroll += -Math.round(event.deltaY * SCROLL_SCALE);
-
-    // 使用 requestAnimationFrame 批量发送，减少消息数量
-    if (!scrollRafScheduled) {
-        scrollRafScheduled = true;
-        requestAnimationFrame(() => {
-            scrollRafScheduled = false;
-            sendPendingScroll();
-        });
-    }
-};
-
-remoteVideo.addEventListener('wheel', handleWheel, { passive: false });
-
-
-function createScrollPacket(x, y, hScroll, vScroll) {
-    // Scroll Packet Structure (Custom for WebSocket, will be converted to Scrcpy format on server):
-    // 0: Type (0x03)
-    // 1-2: X (uint16)
-    // 3-4: Y (uint16)
-    // 5-6: hScroll (int16)
-    // 7-8: vScroll (int16)
-    // 9: Buttons (uint8)
-    const buffer = new ArrayBuffer(10);
-    const view = new DataView(buffer);
-    view.setUint8(0, TYPE_SCROLL);
-    view.setUint16(1, x);
-    view.setUint16(3, y);
-    view.setInt16(5, hScroll);
-    view.setInt16(7, vScroll);
-    view.setUint8(9, 0); // No buttons pressed
-    // console.log("Created Scroll Packet:", {x, y, hScroll, vScroll});
-    return buffer;
-}
+  (window.__WS_MODULES__ = window.__WS_MODULES__ || []).push({
+    name: 'scroll', init: init, setEnabled: setEnabled, destroy: destroy
+  });
 })();

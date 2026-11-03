@@ -1,135 +1,147 @@
-(function() {
-const TYPE_KEY   = 0x00; // key event
-// Key Packet Structure:
-// 偏移,长度,类型,字段名,说明
-// 0,1,uint8,Type,固定 0x02 (KeyEvent)
-// 1,1,uint8,Action,"0: Down, 1: Up"
-// 2,2,uint16,KeyCode,Android KeyCode (如 Power=26)
-const TYPE_KEY_ACTION_DOWN = 0;
-const TYPE_KEY_ACTION_UP = 1;
+/* ==========================================================================
+   Input capability: physical keyboard → scrcpy key events.
+   The 4-byte key packet has no metaState field (backend contract), so browser
+   modifier keys are forwarded as discrete keys; when the UHID keyboard is
+   enabled the HID path (uhid_keyboard.js) carries real modifier state.
+   Fixes audit FE-18: keys pressed before blur/visibility-change are released,
+   input elements keep their normal typing behaviour, and browser-reserved
+   shortcuts still work.
+   ========================================================================== */
+(function () {
+  'use strict';
 
-const ANDROID_KEYCODES = {
-    "Enter": 66,
-    "Backspace": 67,
-    "Delete": 112,
-    "Escape": 111,
-    "Home": 3,
-    "ArrowUp": 19,
-    "ArrowDown": 20,
-    "ArrowLeft": 21,
-    "ArrowRight": 22,
-    "Space": 62,
-    "Tab": 61,
-    "ShiftLeft": 59,
-    "ShiftRight": 60,
-    "ControlLeft": 113,
-    "ControlRight": 114,
-    "AltLeft": 57,
-    "AltRight": 58,
-    "MetaLeft": 117,
-    "MetaRight": 118,
-    "CapsLock": 115,
-    "PageUp": 92,
-    "PageDown": 93,
-    "End": 123,
-    "Insert": 124,
-    // 映射符号键
-    "Minus": 69,
-    "Equal": 70,
-    "BracketLeft": 71,
-    "BracketRight": 72,
-    "Backslash": 73,
-    "Semicolon": 74,
-    "Quote": 75,
-    "Backquote": 68,
-    "Comma": 55,
-    "Period": 56,
-    "Slash": 76,
-};
+  const P = window.WSProto;
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+  const MODIFIER_CODES = {
+    ShiftLeft: true, ShiftRight: true, ControlLeft: true, ControlRight: true,
+    AltLeft: true, AltRight: true, MetaLeft: true, MetaRight: true,
+    CapsLock: true
+  };
+  // Leave these to the browser: reload/devtools/close tab etc. must keep working.
+  const BROWSER_RESERVED = {
+    KeyR: true, KeyW: true, KeyT: true, KeyN: true, KeyL: true, KeyF: true,
+    KeyD: true, KeyP: true, KeyS: true, KeyO: true, KeyI: true, KeyJ: true,
+    F5: true, F11: true, F12: true
+  };
 
-// Map A-Z
-for (let i = 0; i < 26; i++) {
-    const char = String.fromCharCode(65 + i); // A-Z
-    const code = "Key" + char;
-    ANDROID_KEYCODES[code] = 29 + i; // AKEYCODE_A starts at 29
-}
+  let initialized = false;
+  let enabled = false;
+  const pressed = new Set(); // Android keycodes currently down
 
-// Map 0-9
-for (let i = 0; i < 10; i++) {
-    const code = "Digit" + i;
-    ANDROID_KEYCODES[code] = 7 + i; // AKEYCODE_0 starts at 7
-}
+  function canSend() {
+    return enabled && !(window.WSInput && window.WSInput.canSend === false);
+  }
 
-// if not UHID, don't map F1-F12
-// Map F1-F12
-// for (let i = 1; i <= 12; i++) {
-//     const code = "F" + i;
-//     ANDROID_KEYCODES[code] = 130 + i; // AKEYCODE_F1 starts at 131
-// }
+  function uhidKeyboardActive() {
+    return !!(window.uhidKeyboardEnabled);
+  }
 
-function getAndroidKeyCode(e) {
-    if (ANDROID_KEYCODES[e.code]) {
-        return ANDROID_KEYCODES[e.code];
+  function isTypingTarget(target) {
+    if (!target || target.nodeType !== 1) return false;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return !!(target.isContentEditable || target.closest('[contenteditable="true"]'));
+  }
+
+  function browserReserved(ev) {
+    if (!(ev.ctrlKey || ev.metaKey) && !ev.altKey) return false;
+    if (BROWSER_RESERVED[ev.code]) return true;
+    // Ctrl/Cmd + arrow/backspace navigate history in some browsers.
+    if ((ev.ctrlKey || ev.metaKey) && /^(Arrow|Backspace|Tab)/.test(ev.code || '')) return true;
+    return false;
+  }
+
+  function send(action, keyCode) {
+    if (!canSend()) return;
+    P.sendOrdered(P.keyPacket(action, keyCode));
+  }
+
+  function press(keyCode) {
+    if (pressed.has(keyCode)) return;
+    pressed.add(keyCode);
+    send(P.ACTION.DOWN, keyCode);
+  }
+
+  function release(keyCode) {
+    if (!pressed.has(keyCode)) return;
+    pressed.delete(keyCode);
+    send(P.ACTION.UP, keyCode);
+  }
+
+  function releaseAll() {
+    Array.from(pressed).forEach(function (code) { release(code); });
+    pressed.clear();
+  }
+
+  function onKeyDown(ev) {
+    if (!canSend() || uhidKeyboardActive()) return;
+    if (isTypingTarget(ev.target)) return;
+    if (ev.isComposing || ev.keyCode === 229) return;
+    const keyCode = P.KEY_MAP[ev.code];
+    if (keyCode === undefined) return;
+    if (browserReserved(ev)) return;
+
+    // Stop page scrolling / browser quick-find for keys we actually forward.
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab', 'Backspace', 'Slash', 'Quote'].indexOf(ev.code) >= 0) {
+      ev.preventDefault();
     }
-    // Fallback for some keys that might not match e.code exactly or need special handling
-    return null;
-}
-
-document.addEventListener('keydown', (e) => {
-    // Check if UHID keyboard is enabled
-    if (typeof uhidKeyboardEnabled !== 'undefined' && uhidKeyboardEnabled) {
-        return;
+    if (MODIFIER_CODES[ev.code]) {
+      // Forward modifier presses once; the device tracks its own state.
+      if (!pressed.has(keyCode)) press(keyCode);
+      return;
     }
+    if (ev.repeat) return; // Android handles auto-repeat from a single DOWN
+    press(keyCode);
+  }
 
-    // Ignore if typing in an input field (if we had any)
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
-        return;
-    }
+  function onKeyUp(ev) {
+    if (!canSend() || uhidKeyboardActive()) return;
+    if (isTypingTarget(ev.target) && !pressed.has(P.KEY_MAP[ev.code])) return;
+    const keyCode = P.KEY_MAP[ev.code];
+    if (keyCode === undefined) return;
+    release(keyCode);
+  }
 
-    const keyCode = getAndroidKeyCode(e);
-    if (keyCode !== null) {
-        // Prevent default behavior for some keys to avoid browser scrolling/shortcuts
-        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Tab", "Backspace"].includes(e.code)) {
-            e.preventDefault();
-        }
-        // Repeat handling? Scrcpy protocol has repeat field but we are sending down/up.
-        // If we hold a key, browser sends multiple keydowns.
-        // We can just forward them.
-        sendKeyboardEvent(TYPE_KEY_ACTION_DOWN, keyCode);
-    }
-});
+  function register() {
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseAll);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') releaseAll();
+    });
+    window.addEventListener('pagehide', releaseAll);
+  }
 
-document.addEventListener('keyup', (e) => {
-    // Check if UHID keyboard is enabled
-    if (typeof uhidKeyboardEnabled !== 'undefined' && uhidKeyboardEnabled) {
-        return;
-    }
+  function init(options) {
+    if (initialized) return;
+    initialized = true;
+    enabled = !!(options && options.canControl !== false);
+    register();
+    void isMac;
+  }
 
-    const keyCode = getAndroidKeyCode(e);
-    if (keyCode !== null) {
-        sendKeyboardEvent(TYPE_KEY_ACTION_UP, keyCode);
-    }
-});
+  function setEnabled(value) {
+    enabled = !!value;
+    if (!enabled) releaseAll();
+  }
 
-function sendKeyboardEvent(action, keyCode) {
-    // console.log(`Sending keyboard event: action=${action}, keyCode=${keyCode}`);
-    // if (window.ws && window.ws.readyState === WebSocket.OPEN) {
-    //     const packet = createKeyPacket(action, keyCode);
-    //     window.ws.send(packet);
-    // }
-    if (typeof window.uhidKeyboardEnabled !== 'undefined' && window.uhidKeyboardEnabled) {
-        return;
-    }
-    const packet = createKeyPacket(action, keyCode);
-    sendDataChannelMessage(window.dataChannelOrdered, packet);
-}
+  function destroy() { releaseAll(); enabled = false; initialized = false; }
 
-function createKeyPacket(action, keyCode) {
-    const buffer = new ArrayBuffer(4);
-    const view = new DataView(buffer);
-    view.setUint8(0, TYPE_KEY);
-    view.setUint8(1, action);
-    view.setUint16(2, keyCode);
-    return buffer;
-}
+  function sendKeyByName(name) {
+    const code = P.KEYCODE[name] !== undefined ? P.KEYCODE[name] : P.KEY_MAP[name];
+    if (code === undefined) return false;
+    if (!canSend()) return false;
+    send(P.ACTION.DOWN, code);
+    setTimeout(function () { send(P.ACTION.UP, code); }, 30);
+    return true;
+  }
+
+  (window.__WS_MODULES__ = window.__WS_MODULES__ || []).push({
+    name: 'keyboard',
+    init: init,
+    setEnabled: setEnabled,
+    destroy: destroy,
+    releaseAll: releaseAll,
+    sendKeyByName: sendKeyByName
+  });
 })();

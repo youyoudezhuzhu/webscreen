@@ -4,7 +4,13 @@
 
 > 本仓库是 [huonwe/webscreen](https://github.com/huonwe/webscreen) 的增强分支：**保留上游全部功能**，并新增了下面这些能力。
 
-![screenshot](doc/assets/screenshot.png)
+![设备中心](doc/assets/ui-console-1.4.0.png)
+
+<sub>设备中心（1.4.0 新版界面）：左侧导航 + 紧凑设备卡 + 状态统计 + 无认证风险提示。截图中的设备序列号已打码。</sub>
+
+| 连接诊断 | 系统设置 |
+| --- | --- |
+| ![诊断](doc/assets/ui-diagnostics-1.4.0.png) | ![设置](doc/assets/ui-settings-1.4.0.png) |
 
 ---
 

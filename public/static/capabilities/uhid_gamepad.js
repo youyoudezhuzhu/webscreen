@@ -1,523 +1,270 @@
-/**
- * UHID Virtual Gamepad
- * 集成虚拟摇杆 UI 与 UHID 通信协议
- */
-
+/* ==========================================================================
+   UHID gamepad (device id 4) + on-screen gamepad overlay.
+   Pointer Events only, with pointer capture; every press is released on
+   pointercancel / lost capture / blur / panel close (audit FE-32).
+   ========================================================================== */
 (function () {
-    // --- 1. UHID 协议常量与定义 ---
+  'use strict';
 
-    const UHID_GAMEPAD_MSG_CREATE = 12;
-    const UHID_GAMEPAD_MSG_INPUT = 13;
-    const UHID_GAMEPAD_MSG_DESTROY = 14;
+  const P = window.WSProto;
+  const UHID_ID = 4;
+  const UHID_NAME = 'Virtual Gamepad';
+  const VENDOR = 0x18d1;
+  const PRODUCT = 0x0001;
 
-    const UHID_GAMEPAD_ID = 4;
-    const UHID_GAMEPAD_NAME = "Virtual Gamepad";
+  const DESCRIPTOR = new Uint8Array([
+    0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0xA1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x20, 0x15, 0x00, 0x25, 0x01,
+    0x75, 0x01, 0x95, 0x20, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35,
+    0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x04, 0x81, 0x02,
+    0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B,
+    0x01, 0x65, 0x14, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+    0x75, 0x04, 0x95, 0x01, 0x81, 0x03, 0x65, 0x00, 0xC0, 0xC0
+  ]);
 
-    // 状态变量
-    let uhidGamepadEnabled = false;
-    let uhidGamepadInitialized = false;
+  const BTN = {
+    A: 0, B: 1, C: 2, X: 3, Y: 4, Z: 5, L1: 6, R1: 7, L2: 8, R2: 9,
+    SELECT: 10, START: 11, MODE: 12, THUMBL: 13, THUMBR: 14
+  };
+  const STICK_TO_HAT_DEADZONE = 8;
 
-    // 手柄状态 (Buttons: 32 bits, Axes: 4 bytes, Hat: 4 bits)
-    // hat 取值: 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW, 8=Null(居中)
-    let gamepadState = {
-        buttons: 0,
-        x: 0,
-        y: 0,
-        z: 0,
-        rz: 0,
-        hat: 8
+  let initialized = false;
+  let enabled = false;
+  let active = false;
+  let created = false;
+  let boundChannel = null;
+  let panel = null;
+  let btn = null;
+  const state = { buttons: 0, x: 0, y: 0, z: 0, rz: 0, hat: 8 };
+  let joystick = null;
+
+  function canSend() {
+    return enabled && !(window.WSInput && window.WSInput.canSend === false);
+  }
+
+  function ensureDevice() {
+    const ch = P.orderedChannel();
+    if (!ch) return false;
+    if (ch !== boundChannel) { boundChannel = ch; created = false; }
+    if (created) return true;
+    P.sendOrdered(P.uhidDestroyPacket(UHID_ID));
+    if (!P.sendOrdered(P.uhidCreatePacket(UHID_ID, UHID_NAME, DESCRIPTOR, VENDOR, PRODUCT))) return false;
+    created = true;
+    return true;
+  }
+
+  function sendReport() {
+    if (!created || !canSend()) return;
+    const bytes = new Uint8Array(9);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(0, state.buttons >>> 0, true);
+    view.setInt8(4, state.x);
+    view.setInt8(5, state.y);
+    view.setInt8(6, state.z);
+    view.setInt8(7, state.rz);
+    bytes[8] = state.hat & 0x0f;
+    P.sendUnordered(P.uhidInputPacket(UHID_ID, bytes));
+  }
+
+  function setButton(index, down) {
+    if (down) state.buttons |= (1 << index);
+    else state.buttons &= ~(1 << index);
+    sendReport();
+  }
+
+  function resetState() {
+    state.buttons = 0;
+    state.x = 0; state.y = 0; state.z = 0; state.rz = 0; state.hat = 8;
+  }
+
+  function computeHat(dx, dy) {
+    if (Math.sqrt(dx * dx + dy * dy) < STICK_TO_HAT_DEADZONE) return 8;
+    let deg = Math.atan2(dx, -dy) * 180 / Math.PI;
+    if (deg < 0) deg += 360;
+    return Math.floor(((deg + 22.5) % 360) / 45);
+  }
+
+  /* ------------------------------------------------------------- UI */
+  function createPanel() {
+    const host = document.querySelector('.wb-stage') || document.querySelector('.video-container') || document.body;
+    panel = document.createElement('div');
+    panel.id = 'virtual-gamepad';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', i18n.t('uhid_gamepad'));
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'gp-close';
+    close.setAttribute('aria-label', i18n.t('close'));
+    close.textContent = '✕';
+    close.addEventListener('click', toggle);
+    panel.appendChild(close);
+
+    const left = document.createElement('div');
+    left.className = 'gamepad-controls left';
+    left.id = 'joystick-base';
+    const stick = document.createElement('div');
+    stick.className = 'joystick-stick';
+    stick.id = 'joystick-stick';
+    left.appendChild(stick);
+
+    const shoulderL = makeButton('L', 'btn-shoulder shoulder-l', BTN.L1);
+    const shoulderR = makeButton('R', 'btn-shoulder shoulder-r', BTN.R1);
+
+    const center = document.createElement('div');
+    center.className = 'gamepad-controls center';
+    center.appendChild(makeButton('SELECT', 'btn-system', BTN.SELECT));
+    center.appendChild(makeButton('L3', 'btn-stick', BTN.THUMBL));
+    center.appendChild(makeButton('MENU', 'btn-home', BTN.MODE));
+    center.appendChild(makeButton('R3', 'btn-stick', BTN.THUMBR));
+    center.appendChild(makeButton('START', 'btn-system', BTN.START));
+
+    const right = document.createElement('div');
+    right.className = 'gamepad-controls right';
+    const positions = {
+      Y: [BTN.Y, 'btn-y', 0, 60], A: [BTN.A, 'btn-a', 120, 60],
+      X: [BTN.X, 'btn-x', 60, 0], B: [BTN.B, 'btn-b', 60, 120]
     };
+    Object.keys(positions).forEach(function (name) {
+      const spec = positions[name];
+      const b = makeButton(name, spec[1], spec[0]);
+      b.style.top = spec[2] + 'px';
+      b.style.left = spec[3] + 'px';
+      right.appendChild(b);
+    });
 
-    // 摇杆 → 方向键 (Hat) 的死区阈值 (像素, 相对摇杆中心)
-    // 越小越灵敏; maxDistance = 50px, 取 8px 约 16%, 刚出中心就能触发
-    const STICK_TO_HAT_DEADZONE = 8;
+    panel.appendChild(shoulderL);
+    panel.appendChild(shoulderR);
+    panel.appendChild(left);
+    panel.appendChild(center);
+    panel.appendChild(right);
+    host.appendChild(panel);
+    bindJoystick(left, stick);
+  }
 
-    // 按键映射 (Bit positions)
-    const BTN_A = 0;
-    const BTN_B = 1;
-    const BTN_C = 2;
-    const BTN_X = 3;
-    const BTN_Y = 4;
-    const BTN_Z = 5;
-    const BTN_L1 = 6;
-    const BTN_R1 = 7;
-    const BTN_L2 = 8;
-    const BTN_R2 = 9;
-    const BTN_SELECT = 10;
-    const BTN_START = 11;
-    const BTN_MODE = 12;   // Home/Guide
-    const BTN_THUMBL = 13; // L3
-    const BTN_THUMBR = 14; // R3
-    // 15-31 预留给更多按键
-
-    // HID 描述符 (扩容至 32 个按键)
-    const GAMEPAD_REPORT_DESCRIPTOR = new Uint8Array([
-        0x05, 0x01,        // Usage Page (Generic Desktop Ctrls)
-        0x09, 0x05,        // Usage (Game Pad)
-        0xA1, 0x01,        // Collection (Application)
-        0xA1, 0x00,        //   Collection (Physical)
-
-        // Buttons (32 buttons)
-        0x05, 0x09,        //     Usage Page (Button)
-        0x19, 0x01,        //     Usage Minimum (0x01)
-        0x29, 0x20,        //     Usage Maximum (0x20 = 32) <--- 修改点
-        0x15, 0x00,        //     Logical Minimum (0)
-        0x25, 0x01,        //     Logical Maximum (1)
-        0x75, 0x01,        //     Report Size (1)
-        0x95, 0x20,        //     Report Count (32)         <--- 修改点
-        0x81, 0x02,        //     Input (Data,Var,Abs)
-
-        // Axes (4 axes: X, Y, Z, Rz)
-        0x05, 0x01,        //     Usage Page (Generic Desktop Ctrls)
-        0x09, 0x30,        //     Usage (X)
-        0x09, 0x31,        //     Usage (Y)
-        0x09, 0x32,        //     Usage (Z)
-        0x09, 0x35,        //     Usage (Rz)
-        0x15, 0x81,        //     Logical Minimum (-127)
-        0x25, 0x7F,        //     Logical Maximum (127)
-        0x75, 0x08,        //     Report Size (8)
-        0x95, 0x04,        //     Report Count (4)
-        0x81, 0x02,        //     Input (Data,Var,Abs)
-
-        // Hat Switch (D-Pad) - 4 bits + 4 bits padding = 1 byte
-        0x09, 0x39,        //     Usage (Hat switch)
-        0x15, 0x00,        //     Logical Minimum (0)
-        0x25, 0x07,        //     Logical Maximum (7)
-        0x35, 0x00,        //     Physical Minimum (0)
-        0x46, 0x3B, 0x01,  //     Physical Maximum (315)
-        0x65, 0x14,        //     Unit (Eng Rot:Degrees)
-        0x75, 0x04,        //     Report Size (4)
-        0x95, 0x01,        //     Report Count (1)
-        0x81, 0x42,        //     Input (Data,Var,Abs,Null State)
-        // 4-bit padding 对齐到字节
-        0x75, 0x04,        //     Report Size (4)
-        0x95, 0x01,        //     Report Count (1)
-        0x81, 0x03,        //     Input (Const,Var,Abs)
-        0x65, 0x00,        //     Unit (None) - 复位单位
-
-        0xC0,              //   End Collection
-        0xC0               // End Collection
-    ]);
-
-    // --- 2. 核心通信函数 ---
-
-    function initUHIDGamepad() {
-        if (uhidGamepadInitialized) return;
-
-        // 尝试先销毁旧设备 (如果存在)
-        sendDataChannelMessage(window.dataChannelOrdered, createUHIDGamepadDestroyPacket());
-
-        const packet = createUHIDGamepadCreatePacket();
-        sendDataChannelMessage(window.dataChannelOrdered, packet);
-        uhidGamepadInitialized = true;
-        console.log("UHID Gamepad device created");
-    }
-
-    function destroyUHIDGamepad() {
-        if (!uhidGamepadInitialized) return;
-
-        const packet = createUHIDGamepadDestroyPacket();
-        sendDataChannelMessage(window.dataChannelOrdered, packet);
-        uhidGamepadInitialized = false;
-        uhidGamepadEnabled = false;
-        console.log("UHID Gamepad device destroyed");
-    }
-
-    // 暴露给外部调用的开关函数
-    function toggleUHIDGamepad() {
-        const btn = document.getElementById('uhidGamepadToggleBtn');
-
-        if (!uhidGamepadEnabled) {
-            initUHIDGamepad();
-            uhidGamepadEnabled = true;
-            createVirtualGamepadUI();
-            console.log("UHID Gamepad enabled");
-            if (btn) btn.classList.add('active');
-        } else {
-            removeVirtualGamepadUI();
-            destroyUHIDGamepad();
-            uhidGamepadEnabled = false;
-            console.log("UHID Gamepad disabled");
-            if (btn) btn.classList.remove('active');
-        }
+  function makeButton(label, cls, btnIndex) {
+    const b = document.createElement('div');
+    b.className = 'gp-btn ' + cls;
+    b.textContent = label;
+    b.setAttribute('role', 'button');
+    b.setAttribute('aria-label', label);
+    let pointerId = null;
+    b.addEventListener('pointerdown', function (ev) {
+      if (!canSend()) return;
+      ev.preventDefault();
+      pointerId = ev.pointerId;
+      try { b.setPointerCapture(pointerId); } catch (e) { /* ignore */ }
+      b.classList.add('active');
+      if (navigator.vibrate) navigator.vibrate(8);
+      setButton(btnIndex, true);
+    });
+    const up = function (ev) {
+      if (pointerId === null) return;
+      if (ev && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+      ev && ev.preventDefault();
+      pointerId = null;
+      b.classList.remove('active');
+      setButton(btnIndex, false);
     };
-    document.querySelector("#uhidGamepadToggleBtn").addEventListener('click', toggleUHIDGamepad);
+    b.addEventListener('pointerup', up);
+    b.addEventListener('pointercancel', up);
+    b.addEventListener('lostpointercapture', up);
+    b.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+    return b;
+  }
 
-    function sendGamepadReport() {
-        if (!uhidGamepadEnabled || !uhidGamepadInitialized) return;
-
-        const packet = createUHIDGamepadInputPacket(gamepadState);
-        // if (window.ws && window.ws.readyState === WebSocket.OPEN) {
-        //     window.ws.send(packet);
-        // }
-        sendDataChannelMessage(window.dataChannelUnordered, packet);
+  function bindJoystick(base, stick) {
+    let pointerId = null;
+    let maxDistance = 50;
+    function update(ev) {
+      const rect = base.getBoundingClientRect();
+      maxDistance = Math.max(24, rect.width / 2 - 24);
+      let dx = ev.clientX - (rect.left + rect.width / 2);
+      let dy = ev.clientY - (rect.top + rect.height / 2);
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > maxDistance) { dx *= maxDistance / dist; dy *= maxDistance / dist; }
+      stick.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      state.x = Math.round((dx / maxDistance) * 127);
+      state.y = Math.round((dy / maxDistance) * 127);
+      state.hat = computeHat(dx, dy);
+      sendReport();
     }
+    base.addEventListener('pointerdown', function (ev) {
+      if (!canSend()) return;
+      ev.preventDefault();
+      pointerId = ev.pointerId;
+      try { base.setPointerCapture(pointerId); } catch (e) { /* ignore */ }
+      stick.classList.add('active');
+      update(ev);
+    });
+    base.addEventListener('pointermove', function (ev) {
+      if (pointerId === null || ev.pointerId !== pointerId) return;
+      ev.preventDefault();
+      update(ev);
+    });
+    const end = function (ev) {
+      if (pointerId === null) return;
+      if (ev && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+      pointerId = null;
+      stick.classList.remove('active');
+      stick.style.transform = 'translate(0px,0px)';
+      state.x = 0; state.y = 0; state.hat = 8;
+      sendReport();
+    };
+    base.addEventListener('pointerup', end);
+    base.addEventListener('pointercancel', end);
+    base.addEventListener('lostpointercapture', end);
+    window.addEventListener('blur', end);
+  }
 
-    // --- 3. 协议包构造函数 ---
+  function destroyPanel() {
+    if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+    panel = null;
+  }
 
-    function createUHIDGamepadCreatePacket() {
-        const encoder = new TextEncoder();
-        const rawName = UHID_GAMEPAD_NAME;
-        const nameBytes = encoder.encode(rawName).slice(0, 255);
-        const descriptor = GAMEPAD_REPORT_DESCRIPTOR;
+  function enable() {
+    if (!canSend()) return;
+    if (!ensureDevice()) { window.WSToast(i18n.t('conn_closed'), 'warning'); return; }
+    active = true;
+    resetState();
+    createPanel();
+    if (btn) { btn.classList.add('is-active'); btn.setAttribute('aria-pressed', 'true'); }
+  }
 
-        // Type(1) + ID(2) + Vendor(2) + Product(2) + NameLen(1) + NameBytes + DescLen(2) + DescBytes
-        const buffer = new ArrayBuffer(8 + nameBytes.length + 2 + descriptor.length);
-        const view = new DataView(buffer);
-        const uint8View = new Uint8Array(buffer);
+  function disable() {
+    resetState();
+    sendReport();
+    if (created) P.sendOrdered(P.uhidDestroyPacket(UHID_ID));
+    created = false;
+    boundChannel = null;
+    active = false;
+    destroyPanel();
+    if (btn) { btn.classList.remove('is-active'); btn.setAttribute('aria-pressed', 'false'); }
+  }
 
-        let offset = 0;
-        view.setUint8(offset, UHID_GAMEPAD_MSG_CREATE); offset += 1;
-        view.setUint16(offset, UHID_GAMEPAD_ID); offset += 2;
-        view.setUint16(offset, 0x18d1); offset += 2; // Vendor: Google
-        view.setUint16(offset, 0x0001); offset += 2; // Product
-        view.setUint8(offset, nameBytes.length); offset += 1;
+  function toggle() { if (active) disable(); else enable(); }
 
-        if (nameBytes.length > 0) {
-            uint8View.set(nameBytes, offset);
-            offset += nameBytes.length;
-        }
-
-        view.setUint16(offset, descriptor.length); offset += 2;
-        uint8View.set(descriptor, offset);
-
-        return buffer;
+  function init(options) {
+    if (initialized) return;
+    initialized = true;
+    enabled = !!(options && options.canControl !== false && options.canUhid !== false);
+    btn = document.getElementById('btnUhidGamepad');
+    if (btn) {
+      btn.addEventListener('click', toggle);
+      if (!enabled) btn.classList.add('hidden');
     }
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden' && active) disable();
+    });
+  }
 
-    function createUHIDGamepadInputPacket(state) {
-        // Report Size: Buttons(4 bytes) + Axes(4 bytes) + Hat+padding(1 byte) = 9 bytes
-        const reportSize = 9;
-        const buffer = new ArrayBuffer(1 + 2 + 2 + reportSize);
-        const view = new DataView(buffer);
+  function setEnabled(value) { enabled = !!value; if (!enabled && active) disable(); }
+  function destroy() { if (active) disable(); enabled = false; initialized = false; }
 
-        let offset = 0;
-        view.setUint8(offset, UHID_GAMEPAD_MSG_INPUT); offset += 1;
-        view.setUint16(offset, UHID_GAMEPAD_ID); offset += 2;
-        view.setUint16(offset, reportSize); offset += 2;
-
-        // HID Report Data
-        // Buttons: 32 bits (4 bytes)
-        view.setUint32(offset, state.buttons, true); offset += 4;
-
-        // Axes: 4 bytes
-        view.setInt8(offset, state.x); offset += 1;
-        view.setInt8(offset, state.y); offset += 1;
-        view.setInt8(offset, state.z); offset += 1;
-        view.setInt8(offset, state.rz); offset += 1;
-
-        // Hat switch: 低 4 位有效, 高 4 位为 padding (置 0)
-        view.setUint8(offset, state.hat & 0x0F); offset += 1;
-
-        return buffer;
-    }
-
-    function createUHIDGamepadDestroyPacket() {
-        const buffer = new ArrayBuffer(3);
-        const view = new DataView(buffer);
-        view.setUint8(0, UHID_GAMEPAD_MSG_DESTROY);
-        view.setUint16(1, UHID_GAMEPAD_ID);
-        return buffer;
-    }
-
-    // --- 4. 虚拟手柄 UI 构建 ---
-
-    function createVirtualGamepadUI() {
-        // 必须挂到视频容器内部, 这样进入全屏(.video-container 被 requestFullscreen)时
-        // 叠加层会跟随进入全屏子树, 否则只显示在 body 上会被全屏元素遮住
-        let container = document.querySelector('.video-container');
-        if (!container) container = document.body;
-
-        // gamepad 使用 position:absolute + 100% 尺寸, 容器必须是定位上下文
-        const cs = getComputedStyle(container);
-        if (cs.position === 'static') {
-            container.style.position = 'relative';
-        }
-
-        // 注入 CSS 样式
-        injectStyles();
-
-        const gamepadDiv = document.createElement('div');
-        gamepadDiv.id = 'virtual-gamepad';
-
-        // --- HTML 结构构建 ---
-
-        // 0. 顶部肩键 L / R (绝对定位在 gamepadDiv 左右上角)
-        const btnL = createButton('L', 'gp-btn btn-shoulder shoulder-l', '70px', '32px', 'L');
-        const btnR = createButton('R', 'gp-btn btn-shoulder shoulder-r', '70px', '32px', 'R');
-        setupActionButton(btnL, BTN_L1);
-        setupActionButton(btnR, BTN_R1);
-
-        // 1. 左侧摇杆
-        const leftControls = document.createElement('div');
-        leftControls.className = 'gamepad-controls left';
-        leftControls.id = 'joystick-base';
-        const stick = document.createElement('div');
-        stick.className = 'joystick-stick';
-        stick.id = 'joystick-stick';
-        leftControls.appendChild(stick);
-
-        // 2. 中间功能键 (SELECT, L3, MENU, R3, START)
-        const centerControls = document.createElement('div');
-        centerControls.className = 'gamepad-controls center';
-
-        const btnSelect = createButton('SELECT', 'gp-btn btn-system', '60px', '28px', 'SELECT', true);
-        const btnL3 = createButton('L3', 'gp-btn btn-stick', '44px', '44px', 'L3', true);
-        const btnHome = createButton('MENU', 'gp-btn btn-home', '54px', '36px', 'HOME', true);
-        const btnR3 = createButton('R3', 'gp-btn btn-stick', '44px', '44px', 'R3', true);
-        const btnStart = createButton('START', 'gp-btn btn-system', '60px', '28px', 'START', true);
-
-        // 绑定事件
-        setupActionButton(btnSelect, BTN_SELECT);
-        setupActionButton(btnL3, BTN_THUMBL); // L3 -> THUMBL
-        setupActionButton(btnHome, BTN_MODE); // MENU -> MODE
-        setupActionButton(btnR3, BTN_THUMBR); // R3 -> THUMBR
-        setupActionButton(btnStart, BTN_START);
-
-        centerControls.appendChild(btnSelect);
-        centerControls.appendChild(btnL3);
-        centerControls.appendChild(btnHome);
-        centerControls.appendChild(btnR3);
-        centerControls.appendChild(btnStart);
-
-        // 3. 右侧 ABXY
-        const rightControls = document.createElement('div');
-        rightControls.className = 'gamepad-controls right';
-
-        // 布局位置 (相对于 180x180 容器)
-        const btnY = createButton('Y', 'gp-btn btn-y', '60px', '60px', 'Y');
-        Object.assign(btnY.style, { top: '0', left: '60px' });
-
-        const btnA = createButton('A', 'gp-btn btn-a', '60px', '60px', 'A');
-        Object.assign(btnA.style, { top: '120px', left: '60px' });
-
-        const btnX = createButton('X', 'gp-btn btn-x', '60px', '60px', 'X');
-        Object.assign(btnX.style, { top: '60px', left: '0' });
-
-        const btnB = createButton('B', 'gp-btn btn-b', '60px', '60px', 'B');
-        Object.assign(btnB.style, { top: '60px', left: '120px' });
-
-        setupActionButton(btnA, BTN_A);
-        setupActionButton(btnB, BTN_B);
-        setupActionButton(btnX, BTN_X);
-        setupActionButton(btnY, BTN_Y);
-
-        rightControls.appendChild(btnY);
-        rightControls.appendChild(btnA);
-        rightControls.appendChild(btnX);
-        rightControls.appendChild(btnB);
-
-        // 组装
-        gamepadDiv.appendChild(btnL);
-        gamepadDiv.appendChild(btnR);
-        gamepadDiv.appendChild(leftControls);
-        gamepadDiv.appendChild(centerControls);
-        gamepadDiv.appendChild(rightControls);
-
-        container.appendChild(gamepadDiv);
-
-        // 初始化摇杆逻辑
-        initJoystickLogic(leftControls, stick);
-    }
-
-    function removeVirtualGamepadUI() {
-        const gamepadDiv = document.getElementById('virtual-gamepad');
-        if (gamepadDiv) {
-            gamepadDiv.remove();
-        }
-        // 移除注入的样式? 通常没必要，留着也无妨
-    }
-
-    function createButton(text, className, w, h, keyName, releativePosition = false) {
-        const btn = document.createElement('div');
-        btn.innerText = text;
-        btn.className = className;
-        btn.style.width = w;
-        btn.style.height = h;
-        if (releativePosition) {
-            btn.style.position = 'relative';
-        }
-        // btn.style.position = 'absolute';
-        if (keyName) btn.setAttribute('data-key', keyName);
-        return btn;
-    }
-
-    function injectStyles() {
-        if (document.getElementById('gamepad-styles')) return;
-        const style = document.createElement('style');
-        style.id = 'gamepad-styles';
-        style.innerHTML = `
-            #virtual-gamepad {
-                position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-                pointer-events: none; z-index: 100;
-                display: flex; justify-content: space-between; align-items: flex-end;
-                padding: 40px; box-sizing: border-box;
-                user-select: none; touch-action: none;
-            }
-            .gamepad-controls { pointer-events: auto; position: relative; }
-            .gamepad-controls.left {
-                width: 180px; height: 180px;
-                background: rgba(255, 255, 255, 0.1); border-radius: 50%;
-                margin-bottom: 20px; backdrop-filter: blur(2px);
-                border: 2px solid rgba(255,255,255,0.15);
-                display: flex; justify-content: center; align-items: center;
-            }
-            .gamepad-controls.right { width: 180px; height: 180px; margin-bottom: 20px; }
-            .gamepad-controls.center {
-                position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
-                display: flex; gap: 14px; align-items: center; pointer-events: auto;
-            }
-            .joystick-stick {
-                width: 80px; height: 80px;
-                background: radial-gradient(circle at 30% 30%, #555, #222);
-                border-radius: 50%; border: 2px solid rgba(255,255,255,0.3);
-                box-shadow: 0 5px 15px rgba(0,0,0,0.5);
-                position: absolute; transform: translate(0px, 0px); cursor: pointer;
-                transition: transform 0.1s;
-            }
-            .joystick-stick.active { background: radial-gradient(circle at 30% 30%, #666, #333); transition: none; }
-            .gp-btn {
-                position: absolute; display: flex; justify-content: center; align-items: center;
-                color: white; font-weight: bold; cursor: pointer;
-                border: 1px solid rgba(255, 255, 255, 0.3);
-                background-color: rgba(255, 255, 255, 0.15);
-                border-radius: 50%; transition: transform 0.1s;
-                box-shadow: 0 4px 6px rgba(0,0,0,0.3);
-                text-shadow: 0 1px 2px rgba(0,0,0,0.5);
-            }
-            .gp-btn:active, .gp-btn.active { transform: scale(0.95); background-color: rgba(255, 255, 255, 0.4) !important; }
-            .btn-y { background-color: rgba(255, 200, 0, 0.25); color: #ffd700; }
-            .btn-a { background-color: rgba(0, 255, 100, 0.25); color: #00ff66; }
-            .btn-x { background-color: rgba(0, 100, 255, 0.25); color: #00bfff; }
-            .btn-b { background-color: rgba(255, 50, 50, 0.25); color: #ff4444; }
-            .btn-home { background-color: rgba(255, 255, 255, 0.1); border-radius: 12px; font-size: 12px;}
-            .btn-stick { background-color: rgba(200, 200, 200, 0.2); font-size: 12px;}
-            .btn-system {
-                background-color: rgba(200, 200, 200, 0.18);
-                border-radius: 14px !important;
-                font-size: 11px; letter-spacing: 0.5px;
-            }
-            .btn-shoulder {
-                pointer-events: auto;
-                border-radius: 10px !important;
-                font-size: 16px; letter-spacing: 1px;
-                background-color: rgba(150, 170, 220, 0.22);
-            }
-            .btn-shoulder.shoulder-l { top: 30px; left: 40px; }
-            .btn-shoulder.shoulder-r { top: 30px; right: 40px; }
-        `;
-        document.head.appendChild(style);
-    }
-
-    // --- 5. 事件绑定逻辑 ---
-
-    function setupActionButton(element, btnIndex) {
-        const handleDown = (e) => {
-            e.preventDefault();
-            element.classList.add('active');
-            if (navigator.vibrate) navigator.vibrate(10);
-
-            gamepadState.buttons |= (1 << btnIndex);
-            sendGamepadReport();
-        };
-        const handleUp = (e) => {
-            e.preventDefault();
-            element.classList.remove('active');
-
-            gamepadState.buttons &= ~(1 << btnIndex);
-            sendGamepadReport();
-        };
-
-        element.addEventListener('mousedown', handleDown);
-        element.addEventListener('mouseup', handleUp);
-        element.addEventListener('mouseleave', handleUp);
-        element.addEventListener('touchstart', handleDown);
-        element.addEventListener('touchend', handleUp);
-    }
-
-    // 将摇杆位移(像素)换算为 8 向 Hat 值, 用于兼容不响应线性摇杆的应用
-    // dx, dy 为相对中心的像素偏移 (dy 正方向朝下, 与屏幕坐标一致)
-    function computeHatFromStick(dx, dy) {
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < STICK_TO_HAT_DEADZONE) return 8; // Null state
-
-        // atan2(x, -y): 以正北为 0, 顺时针为正
-        // 把 dy 取反, 因为屏幕 y 向下而我们要"北"为上
-        let deg = Math.atan2(dx, -dy) * 180 / Math.PI;
-        if (deg < 0) deg += 360;
-        // 每 45° 一个方向, 偏移 22.5° 让边界落在扇区中点之间
-        return Math.floor(((deg + 22.5) % 360) / 45);
-    }
-
-    function initJoystickLogic(base, stick) {
-        let isDragging = false;
-        const maxDistance = 50; // px
-
-        function getCoords(e) {
-            if (e.touches && e.touches.length > 0) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
-            return { x: e.clientX, y: e.clientY };
-        }
-
-        function updateJoystick(e, centerX, centerY) {
-            const coords = getCoords(e);
-            let dx = coords.x - centerX;
-            let dy = coords.y - centerY;
-
-            const distance = Math.sqrt(dx * dx + dy * dy);
-            if (distance > maxDistance) {
-                const ratio = maxDistance / distance;
-                dx *= ratio;
-                dy *= ratio;
-            }
-
-            stick.style.transform = `translate(${dx}px, ${dy}px)`;
-
-            // 线性摇杆轴: -127 ~ 127 (Y 轴向下为正, 与屏幕坐标一致)
-            gamepadState.x = Math.round((dx / maxDistance) * 127);
-            gamepadState.y = Math.round((dy / maxDistance) * 127);
-
-            // 同步驱动 Hat (方向键) 以兼容只识别 D-pad 的应用
-            gamepadState.hat = computeHatFromStick(dx, dy);
-
-            sendGamepadReport();
-        }
-
-        function start(e) {
-            e.preventDefault();
-            isDragging = true;
-            stick.classList.add('active');
-            const rect = base.getBoundingClientRect();
-            const centerX = rect.left + rect.width / 2;
-            const centerY = rect.top + rect.height / 2;
-            updateJoystick(e, centerX, centerY);
-        }
-
-        function move(e) {
-            if (!isDragging) return;
-            e.preventDefault();
-            const rect = base.getBoundingClientRect();
-            updateJoystick(e, rect.left + rect.width / 2, rect.top + rect.height / 2);
-        }
-
-        function end(e) {
-            e.preventDefault();
-            isDragging = false;
-            stick.classList.remove('active');
-            stick.style.transform = `translate(0px, 0px)`;
-
-            gamepadState.x = 0;
-            gamepadState.y = 0;
-            gamepadState.hat = 8; // Null state
-            sendGamepadReport();
-        }
-
-        base.addEventListener('mousedown', start);
-        document.addEventListener('mousemove', move);
-        document.addEventListener('mouseup', end);
-
-        base.addEventListener('touchstart', start);
-        base.addEventListener('touchmove', move);
-        base.addEventListener('touchend', end);
-        base.addEventListener('touchcancel', end);
-    }
-
+  (window.__WS_MODULES__ = window.__WS_MODULES__ || []).push({
+    name: 'uhid_gamepad', init: init, setEnabled: setEnabled, destroy: destroy,
+    releaseAll: function () { if (active) { resetState(); sendReport(); } },
+    isActive: function () { return active; }
+  });
 })();

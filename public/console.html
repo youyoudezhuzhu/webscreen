@@ -3,205 +3,254 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#eef0f4">
     <title>WebScreen Console</title>
     <link rel="manifest" href="/static/manifest.json">
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Material Icons -->
-    <link href="https://fonts.googleapis.com/icon?family=Material+Symbols+Rounded" rel="stylesheet">
-    <!-- Google Fonts: Roboto -->
-    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
-
-    <link rel="stylesheet" href="/static/console.css">
+    <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/app.css">
     <script src="/static/i18n.js"></script>
+    <script src="/static/core.js" defer></script>
     <script src="/static/console.js" defer></script>
+    <script src="/static/diagnostics.js" defer></script>
+    <script src="/static/settings.js" defer></script>
 </head>
 
-<body class="min-h-screen flex flex-col pb-20 md:pb-0">
-
-    <!-- Top App Bar -->
-    <header
-        class="sticky top-0 z-10 backdrop-blur-md bg-[#141414]/90 border-b border-[#28292a] px-4 py-4 md:px-8 md:py-5">
-        <div class="max-w-7xl mx-auto flex justify-between items-center">
-            <div class="flex items-center gap-3">
-                <span class="material-symbols-rounded text-3xl text-[var(--md-sys-color-primary)]">devices</span>
-                <h1 class="text-xl md:text-2xl font-semibold tracking-tight" data-i18n="app_title">WebScreen Console
-                </h1>
-
-                <div class="hidden md:flex items-center gap-2 ml-6 border-l border-gray-700 pl-6">
-                    <button class="lang-btn text-xs font-medium text-gray-400 hover:text-white transition-colors"
-                        data-lang="en" onclick="i18n.setLang('en')">EN</button>
-                    <button class="lang-btn text-xs font-medium text-gray-400 hover:text-white transition-colors"
-                        data-lang="zh" onclick="i18n.setLang('zh')">中文</button>
-                    <button class="lang-btn text-xs font-medium text-gray-400 hover:text-white transition-colors"
-                        data-lang="ja" onclick="i18n.setLang('ja')">JP</button>
+<body>
+    <div class="app-shell" id="appShell">
+        <!-- ------------------------------------------------------------ nav rail -->
+        <aside class="nav-rail" id="navRail">
+            <div class="brand">
+                <span class="brand__logo">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-logo"></use>
+                    </svg>
+                </span>
+                <div class="brand__text">
+                    <div class="brand__name" data-i18n="app_title">WebScreen</div>
+                    <span class="brand__sub" data-i18n="app_sub">远程设备工作台</span>
                 </div>
             </div>
-            <button onclick="fetchDevices()" class="p-2 rounded-full hover:bg-white/10 transition-colors"
-                data-i18n-title="refresh" title="Refresh">
-                <span class="material-symbols-rounded text-[#e3e3e3]">refresh</span>
-            </button>
-        </div>
-    </header>
-
-    <!-- Main Content -->
-    <main class="flex-1 w-full max-w-7xl mx-auto p-4 md:p-8">
-
-        <!-- Action Chips / Header -->
-        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-            <div>
-                <h2 class="text-2xl font-medium mb-1" data-i18n="connected_devices">已连接设备</h2>
-                <p class="text-sm text-[var(--md-sys-color-on-surface-variant)]" data-i18n="manage_devices_subtitle">
-                    管理和串流您的设备</p>
+            <nav class="nav-list" aria-label="Main navigation">
+                <a class="nav-item" href="#/devices" data-route="devices" aria-current="page">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-devices"></use>
+                    </svg>
+                    <span class="nav-item__label" data-i18n="nav_devices">设备中心</span>
+                </a>
+                <a class="nav-item" href="#/diagnostics" data-route="diagnostics">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-pulse"></use>
+                    </svg>
+                    <span class="nav-item__label" data-i18n="nav_diagnostics">连接诊断</span>
+                </a>
+                <a class="nav-item" href="#/settings" data-route="settings">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-settings"></use>
+                    </svg>
+                    <span class="nav-item__label" data-i18n="nav_settings">设置</span>
+                </a>
+            </nav>
+            <div class="nav-rail__foot">
+                <div class="nav-rail__status">
+                    <span class="status-dot status-dot--idle" id="serviceDot"></span>
+                    <span id="serviceStateText" data-i18n="conn_connecting">连接中…</span>
+                </div>
+                <span class="version-text" id="versionText">WebScreen</span>
             </div>
-            <div class="flex gap-3 w-full md:w-auto">
-                <button id="toggleIgnoredBtn" style="display: none;" onclick="toggleShowIgnored()"
-                    class="flex flex-none items-center justify-center gap-2 px-4 py-2.5 rounded-full border border-gray-700 text-gray-400 hover:text-white hover:bg-[#333] transition-colors font-medium text-sm"
-                    title="Show/Hide ignored devices">
-                    <span class="material-symbols-rounded text-lg" id="toggleIgnoredIcon">visibility_off</span>
+        </aside>
+
+        <!-- ------------------------------------------------------------- workspace -->
+        <main class="workspace">
+            <header class="command-bar">
+                <div class="grow" style="min-width:0">
+                    <div class="command-bar__title" id="cmdTitle" data-i18n="devices_title">设备中心</div>
+                    <div class="page-sub truncate" id="cmdSub" data-i18n="devices_sub"></div>
+                </div>
+                <button class="btn btn--icon btn--subtle" id="cmdRefresh" data-i18n-title="refresh"
+                    aria-label="Refresh">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-refresh"></use>
+                    </svg>
                 </button>
-                <button onclick="openModal('pairModal')"
-                    class="flex-1 md:flex-none flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#2a2b2c] text-[#e3e3e3] hover:bg-[#333] transition-colors font-medium text-sm">
-                    <span class="material-symbols-rounded text-lg">qr_code_scanner</span>
-                    <span data-i18n="wireless_pair">无线配对</span>
+                <button class="btn btn--icon btn--subtle" id="themeBtn" data-i18n-title="theme" aria-label="Theme">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-theme-auto"></use>
+                    </svg>
                 </button>
-                <button onclick="openModal('connectModal')"
-                    class="flex-1 md:flex-none flex items-center justify-center gap-2 px-6 py-2.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity font-medium text-sm shadow-md">
-                    <span class="material-symbols-rounded text-lg">add</span>
-                    <span data-i18n="connect_device">连接设备</span>
+                <select class="select" id="langSelect" data-i18n-title="language" aria-label="Language"
+                    style="width:auto;height:30px;font-size:12px;padding-right:26px">
+                    <option value="zh">中文</option>
+                    <option value="en">EN</option>
+                    <option value="ja">日本語</option>
+                </select>
+                <button class="btn btn--icon btn--subtle" id="logoutBtn" data-i18n-title="logout" aria-label="Sign out"
+                    hidden>
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-logout"></use>
+                    </svg>
+                </button>
+            </header>
+
+            <!-- ================================================== devices view -->
+            <section class="view" id="view-devices" aria-labelledby="devicesHeading">
+                <h1 class="sr-only" id="devicesHeading" data-i18n="devices_title">设备中心</h1>
+                <div class="view-actions-row">
+                    <div class="row row--wrap" style="gap:6px">
+                        <button class="btn btn--sm" id="rescanBtn">
+                            <svg class="icon" aria-hidden="true">
+                                <use href="/static/icons.svg#i-usb"></use>
+                            </svg>
+                            <span data-i18n="rescan_usb">重新扫描 USB</span>
+                        </button>
+                        <button class="btn btn--sm" id="pairBtn">
+                            <svg class="icon" aria-hidden="true">
+                                <use href="/static/icons.svg#i-wifi"></use>
+                            </svg>
+                            <span data-i18n="wireless_pair">无线配对</span>
+                        </button>
+                        <button class="btn btn--primary btn--sm" id="addWirelessBtn">
+                            <svg class="icon" aria-hidden="true">
+                                <use href="/static/icons.svg#i-add"></use>
+                            </svg>
+                            <span data-i18n="add_wireless">添加无线设备</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="serviceWarnings" class="stack" style="margin-bottom:12px"></div>
+
+                <div class="stat-row" id="statRow">
+                    <div class="stat">
+                        <div class="stat__label" data-i18n="devices_total">设备</div>
+                        <div class="stat__value" id="statTotal">—</div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat__label" data-i18n="devices_online">在线</div>
+                        <div class="stat__value" id="statOnline">—</div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat__label" data-i18n="devices_streaming">串流中</div>
+                        <div class="stat__value" id="statStreaming">—</div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat__label" data-i18n="devices_usb">USB</div>
+                        <div class="stat__value" id="statUsb">—</div>
+                    </div>
+                    <div class="stat">
+                        <div class="stat__label" data-i18n="devices_wifi">无线</div>
+                        <div class="stat__value" id="statWifi">—</div>
+                    </div>
+                </div>
+
+                <div class="toolbar" role="search">
+                    <div class="input-group toolbar__search">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="/static/icons.svg#i-search"></use>
+                        </svg>
+                        <input class="input" type="search" id="deviceSearch" data-i18n="search_devices"
+                            placeholder="搜索名称、型号或序列号…" autocomplete="off">
+                    </div>
+                    <div class="toolbar__group" id="filterChips" role="group">
+                        <button class="chip" type="button" data-filter="all" aria-pressed="true"
+                            data-i18n="filter_all">全部</button>
+                        <button class="chip" type="button" data-filter="online" aria-pressed="false"
+                            data-i18n="filter_online">在线</button>
+                        <button class="chip" type="button" data-filter="usb" aria-pressed="false"
+                            data-i18n="filter_usb">USB</button>
+                        <button class="chip" type="button" data-filter="wifi" aria-pressed="false"
+                            data-i18n="filter_wifi">无线</button>
+                    </div>
+                    <div class="toolbar__spacer"></div>
+                    <button class="btn btn--sm btn--subtle" id="toggleIgnoredBtn" hidden>
+                        <svg class="icon" aria-hidden="true">
+                            <use href="/static/icons.svg#i-eye"></use>
+                        </svg>
+                        <span id="toggleIgnoredLabel" data-i18n="hide_ignored">已忽略设备</span>
+                    </button>
+                    <div class="input-group" style="width:auto">
+                        <select class="select" id="sortSelect" data-i18n-title="sort_by" aria-label="Sort"
+                            style="width:auto;padding-left:10px">
+                            <option value="name" data-i18n="sort_name">名称</option>
+                            <option value="status" data-i18n="sort_status">状态</option>
+                            <option value="recent" data-i18n="sort_recent">最近在线</option>
+                            <option value="transport" data-i18n="sort_transport">连接方式</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="deviceGrid" class="device-grid" aria-live="polite"></div>
+                <div id="deviceState" class="stack" style="margin-top:12px"></div>
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-top:14px">
+                    <section class="panel" aria-labelledby="eventsTitle">
+                        <div class="panel__head">
+                            <div class="panel__title" id="eventsTitle">
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="/static/icons.svg#i-terminal"></use>
+                                </svg>
+                                <span data-i18n="device_events">设备事件</span>
+                            </div>
+                            <div class="panel__actions">
+                                <button class="btn btn--icon btn--sm btn--subtle" id="eventsCopyBtn"
+                                    data-i18n-title="copy_logs" aria-label="Copy logs">
+                                    <svg class="icon" aria-hidden="true">
+                                        <use href="/static/icons.svg#i-copy"></use>
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="panel__body panel__body--tight">
+                            <ul id="deviceEvents" style="list-style:none;display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto"></ul>
+                        </div>
+                    </section>
+                    <section class="panel" id="ignoredPanel" hidden aria-labelledby="ignoredTitle">
+                        <div class="panel__head">
+                            <div class="panel__title" id="ignoredTitle">
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="/static/icons.svg#i-eye"></use>
+                                </svg>
+                                <span data-i18n="hide_ignored">已忽略设备</span>
+                            </div>
+                        </div>
+                        <div class="panel__body" id="ignoredList"></div>
+                    </section>
+                </div>
+            </section>
+
+            <!-- ================================================= diagnostics view -->
+            <section class="view" id="view-diagnostics" hidden aria-labelledby="diagHeading">
+                <h1 class="sr-only" id="diagHeading" data-i18n="diag_title">连接诊断</h1>
+                <div id="diagRoot"></div>
+            </section>
+
+            <!-- ==================================================== settings view -->
+            <section class="view" id="view-settings" hidden aria-labelledby="settingsHeading">
+                <h1 class="sr-only" id="settingsHeading" data-i18n="settings_title">设置</h1>
+                <div id="settingsRoot"></div>
+            </section>
+        </main>
+
+        <!-- --------------------------------------------------------- detail panel -->
+        <aside class="detail-panel" id="deviceDetail" aria-label="Device details" aria-hidden="true">
+            <div class="detail-panel__head">
+                <div class="grow" style="min-width:0">
+                    <div class="device-card__name" id="detailName">—</div>
+                    <div class="device-card__serial" id="detailSerial"></div>
+                </div>
+                <button class="btn btn--icon btn--subtle" id="detailClose" data-i18n-title="close"
+                    aria-label="Close">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="/static/icons.svg#i-close"></use>
+                    </svg>
                 </button>
             </div>
-        </div>
+            <div class="detail-panel__body" id="detailBody"></div>
+        </aside>
+        <div class="drawer-backdrop" id="consoleBackdrop"></div>
+    </div>
 
-        <!-- Device Grid -->
-        <div id="deviceGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <!-- Loading State -->
-            <div class="col-span-full flex flex-col items-center justify-center py-20 text-gray-500">
-                <div class="spinner mb-4"></div>
-                <p data-i18n="scanning_devices">正在扫描设备...</p>
-            </div>
-        </div>
-
-    </main>
-
-    <!-- Connect Modal -->
-    <dialog id="connectModal" class="bg-transparent p-4 m-auto outline-none">
-        <div class="dialog-panel w-full max-w-sm bg-[#1e1f20] rounded-[28px] p-6 shadow-2xl border border-[#333]">
-            <div class="flex justify-between items-center mb-6">
-                <h3 class="text-xl font-medium" data-i18n="connect_new_device">连接新设备</h3>
-                <button onclick="closeModal('connectModal')" class="p-1 rounded-full hover:bg-white/10">
-                    <span class="material-symbols-rounded text-gray-400">close</span>
-                </button>
-            </div>
-
-            <div class="space-y-4">
-                <div class="group">
-                    <label class="block text-xs font-medium text-[var(--md-sys-color-primary)] mb-1 ml-1"
-                        data-i18n="ip_address">IP 地址</label>
-                    <input type="text" id="connectIP"
-                        class="md-input w-full px-4 py-3 rounded-xl text-white placeholder-gray-500"
-                        placeholder="192.168.0.x">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-400 mb-1 ml-1" data-i18n="port_default">端口 (默认
-                        5555)</label>
-                    <input type="text" id="connectPort"
-                        class="md-input w-full px-4 py-3 rounded-xl text-white placeholder-gray-500" placeholder="5555"
-                        value="5555">
-                </div>
-            </div>
-
-            <div class="flex justify-end gap-3 mt-8">
-                <button onclick="closeModal('connectModal')"
-                    class="px-5 py-2.5 rounded-full text-[var(--md-sys-color-primary)] hover:bg-white/5 font-medium text-sm transition-colors"
-                    data-i18n="cancel">取消</button>
-                <button onclick="connectDevice()"
-                    class="px-6 py-2.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-medium text-sm shadow-sm hover:opacity-90 transition-opacity"
-                    data-i18n="connect">连接</button>
-            </div>
-        </div>
-    </dialog>
-
-    <!-- Pair Modal -->
-    <dialog id="pairModal" class="bg-transparent p-4 m-auto outline-none">
-        <div class="dialog-panel w-full max-w-sm bg-[#1e1f20] rounded-[28px] p-6 shadow-2xl border border-[#333]">
-            <div class="flex justify-between items-center mb-6">
-                <h3 class="text-xl font-medium" data-i18n="wireless_pair_title">无线配对</h3>
-                <button onclick="closeModal('pairModal')" class="p-1 rounded-full hover:bg-white/10">
-                    <span class="material-symbols-rounded text-gray-400">close</span>
-                </button>
-            </div>
-
-            <div class="space-y-4">
-                <div>
-                    <label class="block text-xs font-medium text-[var(--md-sys-color-primary)] mb-1 ml-1"
-                        data-i18n="ip_address">IP 地址</label>
-                    <input type="text" id="pairIP"
-                        class="md-input w-full px-4 py-3 rounded-xl text-white placeholder-gray-500"
-                        placeholder="192.168.0.x">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-400 mb-1 ml-1" data-i18n="port_wireless">端口
-                        (无线调试端口)</label>
-                    <input type="text" id="pairPort"
-                        class="md-input w-full px-4 py-3 rounded-xl text-white placeholder-gray-500"
-                        placeholder="e.g. 38123">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-400 mb-1 ml-1" data-i18n="pair_code">配对码
-                        (6位)</label>
-                    <input type="number" id="pairCode"
-                        class="md-input w-full px-4 py-3 rounded-xl text-white placeholder-gray-500"
-                        placeholder="123456">
-                </div>
-            </div>
-
-            <div class="flex justify-end gap-3 mt-8">
-                <button onclick="closeModal('pairModal')"
-                    class="px-5 py-2.5 rounded-full text-[var(--md-sys-color-primary)] hover:bg-white/5 font-medium text-sm transition-colors"
-                    data-i18n="cancel">取消</button>
-                <button onclick="pairDevice()"
-                    class="px-6 py-2.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-medium text-sm shadow-sm hover:opacity-90 transition-opacity"
-                    data-i18n="pair">配对</button>
-            </div>
-        </div>
-    </dialog>
-
-    <!-- Configuration Modal -->
-    <dialog id="configModal" class="bg-transparent p-4 m-auto outline-none">
-        <div
-            class="dialog-panel w-full max-w-md bg-[#1e1f20] rounded-[28px] p-6 shadow-2xl border border-[#333] max-h-[85vh] overflow-y-auto">
-            <div class="flex justify-between items-center mb-6 sticky top-0 bg-[#1e1f20] z-10 py-2">
-                <div>
-                    <h3 class="text-xl font-medium" id="configModalTitle" data-i18n="configure_device">配置设备</h3>
-                    <p class="text-xs text-gray-400 mt-1" data-i18n="configure_subtitle">设置流传输参数</p>
-                </div>
-                <button onclick="closeModal('configModal')" class="p-1 rounded-full hover:bg-white/10">
-                    <span class="material-symbols-rounded text-gray-400">close</span>
-                </button>
-            </div>
-
-            <div class="space-y-6">
-                <!-- Dynamic Settings Container -->
-                <div id="dynamicSettings" class="space-y-6 flex flex-col min-h-[8rem] justify-center"></div>
-                <div id="universalSettings" class="space-y-6 flex flex-col min-h-[4rem] justify-center"></div>
-
-            </div>
-
-            <div class="flex justify-end gap-3 mt-8 pt-4 border-t border-[#333]">
-                <button onclick="closeModal('configModal')"
-                    class="px-5 py-2.5 rounded-full text-[var(--md-sys-color-primary)] hover:bg-white/5 font-medium text-sm transition-colors"
-                    data-i18n="cancel">取消</button>
-                <button onclick="saveDeviceConfig()"
-                    class="px-6 py-2.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-medium text-sm shadow-sm hover:opacity-90 transition-opacity"
-                    data-i18n="save_settings">保存设置</button>
-            </div>
-        </div>
-    </dialog>
-
-    <!-- Toast Container -->
-    <div id="toast-container"></div>
+    <div id="toast-container-anchor"></div>
 </body>
 
 </html>
