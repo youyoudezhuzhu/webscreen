@@ -31,6 +31,11 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	logFile := flag.String("logfile", "", "append logs to this file with automatic rotation (default: stderr)")
 	logMaxMB := flag.Int64("log-max-mb", 5, "maximum log file size in MiB before the oldest part is trimmed")
+	// fnOS unified gateway (FN Connect remote access): listen on this Unix
+	// socket and serve requests below /app/<appname> (the gateway does not
+	// strip the prefix).
+	gatewaySocket := flag.String("gateway-socket", os.Getenv("WEBScreen_GATEWAY_SOCKET"), "fnOS unified-gateway Unix socket path (empty: disabled)")
+	gatewayPrefix := flag.String("gateway-prefix", envOr("WEBScreen_GATEWAY_PREFIX", "/app/webscreen"), "fnOS unified-gateway URL prefix")
 	flag.Parse()
 
 	// Long-running deployments (fnOS service, Android app) must not let the log
@@ -73,6 +78,10 @@ func main() {
 
 	pub, _ := fs.Sub(publicFS, "public")
 	webMaster := webservice.Default(pub)
+	if *gatewaySocket != "" {
+		webMaster.SetGateway(*gatewayPrefix, *gatewaySocket)
+		log.Printf("fnOS unified gateway enabled: socket=%s prefix=%s", *gatewaySocket, *gatewayPrefix)
+	}
 
 	switch {
 	case *pin != "":
@@ -113,6 +122,13 @@ func main() {
 		}
 	}
 	webMaster.Close()
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }
 
 func validPIN(pin string) bool {

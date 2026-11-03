@@ -235,7 +235,7 @@
   function logout() {
     WS.api('/api/auth/logout', { method: 'POST', allow401: true })
       .catch(function () { /* best effort */ })
-      .finally(function () { location.replace('/unlock'); });
+      .finally(function () { location.replace(WS.url('unlock')); });
   }
 
   /* --------------------------------------------------------- diagnostics */

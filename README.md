@@ -16,6 +16,12 @@
 
 ## 🚀 1.4.0 / 1.4.1：从「能用的投屏工具」到「可靠的远程控制平台」
 
+> **1.4.6 修复（FN Connect 关键）**：接入 **fnOS 统一网关**——应用注册 `gatewayPrefix=/app/webscreen`
+> + `gatewaySocket=webscreen.sock`，后端监听 Unix socket 并处理前缀，前端全部改为 base 路径感知。
+> 这样「WebScreen 控制台」桌面入口在 **FN Connect 远程访问**下走 fnOS 网关（HTTP+WebSocket），
+> 配合 WebSocket 媒体传输即可远程出画面；局域网直连 `http://NAS:8079` 保持不变。
+> 注意：升级到 1.4.6 后需从应用中心重启/重新打开入口，网关入口才会注册。
+>
 > **1.4.5 修复**：修复**飞牛 FN Connect 等远程访问下界面正常但画面不加载**——这类隧道只转发
 > HTTP(S)/WSS，WebRTC 媒体无法穿透。现在会自动检测 WebRTC 失败并**切换到 WebSocket 传输**
 > （WebCodecs 解码，画面正常，暂不支持音频），也可在「设置 → 传输方式」手动选择；

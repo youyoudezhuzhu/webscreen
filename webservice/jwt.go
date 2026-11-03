@@ -48,6 +48,15 @@ func (wm *WebMaster) HybridAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		// Requests forwarded by the fnOS unified gateway were already
+		// authenticated by fnOS (the gateway validates the session and injects
+		// the trusted user headers). Only the gateway Unix-socket listener sets
+		// X-WS-Gateway; the TCP listener strips it, so it cannot be spoofed.
+		if c.GetHeader("X-WS-Gateway") == "1" && c.GetHeader("X-Trim-Userid") != "" {
+			c.Next()
+			return
+		}
+
 		var tokenString string
 
 		// 1. 优先尝试从 Cookie 取
@@ -66,7 +75,7 @@ func (wm *WebMaster) HybridAuthMiddleware() gin.HandlerFunc {
 			// 判断请求类型：如果是请求网页(Accept text/html)，跳转；如果是 API (Accept application/json)，返回 401
 			accept := c.GetHeader("Accept")
 			if strings.Contains(accept, "text/html") {
-				c.Redirect(http.StatusFound, "/unlock")
+				c.Redirect(http.StatusFound, wm.baseFor(c)+"unlock")
 			} else {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			}

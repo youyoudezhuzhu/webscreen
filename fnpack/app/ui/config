@@ -4,9 +4,10 @@
             "title": "WebScreen 控制台",
             "icon": "images/icon_{0}.png",
             "type": "iframe",
-            "protocol": "http",
-            "port": "8079",
-            "url": "/",
+            "protocol": "",
+            "gatewayPrefix": "/app/webscreen",
+            "gatewaySocket": "webscreen.sock",
+            "url": "/app/webscreen",
             "allUsers": false
         }
     }

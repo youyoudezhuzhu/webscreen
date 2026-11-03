@@ -73,8 +73,18 @@
   }
 
   /* ------------------------------------------------------------- routing */
+  // When served through the fnOS unified gateway the page lives below
+  // /app/<appname>/, so the deployment base must be stripped before parsing.
+  function stripBasePath(pathname) {
+    const base = window.__WS_BASE__ || '/';
+    if (base !== '/' && pathname.indexOf(base) === 0) {
+      return '/' + pathname.slice(base.length);
+    }
+    return pathname;
+  }
+
   function parseScreenId() {
-    const path = decodeURIComponent(location.pathname || '');
+    const path = decodeURIComponent(stripBasePath(location.pathname || ''));
     const raw = path.replace(/^\/screen\//, '').replace(/\/+$/, '');
     const parts = raw.split('_');
     if (parts.length >= 4) {
@@ -882,7 +892,7 @@
     if (!state.parsed) return;
     WS.setBusy(dom.btnScreenshot, true);
     try {
-      const res = await fetch('/api/device/ops/screenshot', {
+      const res = await fetch(WS.url('api/device/ops/screenshot'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'image/png' },
         credentials: 'same-origin',
@@ -947,7 +957,7 @@
     const label = i18n.t(state.fullscreen ? 'fullscreen_off' : 'fullscreen_on');
     [dom.btnFullscreenBottom].forEach(function (btn) {
       const use = btn.querySelector('use');
-      if (use) use.setAttribute('href', state.fullscreen ? '/static/icons.svg#i-fullscreen-exit' : '/static/icons.svg#i-fullscreen');
+      if (use) use.setAttribute('href', state.fullscreen ? 'static/icons.svg#i-fullscreen-exit' : 'static/icons.svg#i-fullscreen');
       btn.setAttribute('title', label);
       btn.setAttribute('aria-label', label);
     });

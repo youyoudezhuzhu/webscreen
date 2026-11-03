@@ -3,12 +3,15 @@ package webservice
 import (
 	"context"
 	"crypto/subtle"
+	"fmt"
+	"html"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -46,8 +49,14 @@ type WebMaster struct {
 	unlockMu             sync.Mutex
 	jwtSecret            []byte
 
-	config              WebMasterConfig
-	router              *gin.Engine
+	config WebMasterConfig
+	router *gin.Engine
+	// fnOS unified gateway (FN Connect / remote access): the gateway forwards
+	// /app/<appname>/... to a Unix socket without stripping the prefix, and
+	// injects X-Trim-Userid after its own session check.
+	gatewayPrefix       string
+	gatewaySocket       string
+	gatewayServer       *http.Server
 	devicesConnected    map[string]Device
 	devicesDiscovered   map[string]Device
 	devicesDiscoveredMu sync.RWMutex
@@ -88,6 +97,72 @@ func Default(staticFS fs.FS) *WebMaster {
 
 // Health exposes the registry for tests and other subsystems.
 func (wm *WebMaster) Health() *healthRegistry { return wm.health }
+
+// SetGateway configures the fnOS unified-gateway entry: remote requests arrive
+// on a Unix socket with the /app/<appname> prefix intact.
+func (wm *WebMaster) SetGateway(prefix, socket string) {
+	wm.gatewayPrefix = strings.TrimSuffix(prefix, "/")
+	wm.gatewaySocket = socket
+}
+
+// prefixedHandler strips the fnOS gateway prefix and tells HTML pages which
+// <base> to use. Browser requests that do not carry the prefix (direct LAN
+// access on the TCP port) keep working unchanged.
+func (wm *WebMaster) prefixedHandler(forGateway bool) http.Handler {
+	prefix := wm.gatewayPrefix
+	ginHandler := wm.router
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if forGateway {
+			// Only the gateway listener is allowed to trust the fnOS session
+			// headers; a TCP client could forge them.
+			r.Header.Set("X-WS-Gateway", "1")
+		} else {
+			r.Header.Del("X-WS-Gateway")
+		}
+		base := "/"
+		if prefix != "" && (r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/")) {
+			base = prefix + "/"
+			if r.URL.Path == prefix {
+				http.Redirect(w, r, prefix+"/", http.StatusTemporaryRedirect)
+				return
+			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = strings.TrimPrefix(r.URL.Path, prefix)
+			r2.Header.Set("X-WS-Base", base)
+			ginHandler.ServeHTTP(w, r2)
+			return
+		}
+		r.Header.Set("X-WS-Base", base)
+		ginHandler.ServeHTTP(w, r)
+	})
+}
+
+// serveHTML serves an embedded page with the deployment-dependent <base> and a
+// small runtime base-path hint, so the same HTML works both at the server root
+// and below /app/<appname>/ behind the fnOS gateway.
+func (wm *WebMaster) serveHTML(ctx *gin.Context, name string) {
+	data, err := fs.ReadFile(wm.staticFS, name)
+	if err != nil {
+		ctx.Status(http.StatusNotFound)
+		return
+	}
+	base := ctx.GetHeader("X-WS-Base")
+	if base == "" {
+		base = "/"
+	}
+	inject := fmt.Sprintf(`<base href="%s"><script>window.__WS_BASE__=%q;</script>`, html.EscapeString(base), base)
+	page := strings.Replace(string(data), "<head>", "<head>"+inject, 1)
+	ctx.Data(http.StatusOK, "text/html; charset=utf-8", []byte(page))
+}
+
+// baseFor returns the deployment base path (used for redirects).
+func (wm *WebMaster) baseFor(ctx *gin.Context) string {
+	base := ctx.GetHeader("X-WS-Base")
+	if base == "" {
+		return "/"
+	}
+	return base
+}
 
 func (wm *WebMaster) setRouter() {
 	// Release mode by default: gin's debug mode prints every route and logs
@@ -132,13 +207,13 @@ func (wm *WebMaster) setRouter() {
 	r.GET("/healthz", wm.handleHealthz)
 
 	r.GET("/unlock", func(ctx *gin.Context) {
-		ctx.FileFromFS("unlock.html", http.FS(wm.staticFS))
+		wm.serveHTML(ctx, "unlock.html")
 	})
 	r.POST("/api/unlock", wm.handleUnlock)
 	r.GET("/api/auth/info", wm.handleAuthInfo)
 
 	r.GET("/", func(ctx *gin.Context) {
-		ctx.Redirect(302, "/console")
+		ctx.Redirect(302, wm.baseFor(ctx)+"console")
 	})
 
 	// ---------------------------------------------------------------
@@ -152,13 +227,13 @@ func (wm *WebMaster) setRouter() {
 	screen := r.Group("/screen")
 	{
 		screen.GET("/:id", func(ctx *gin.Context) {
-			ctx.FileFromFS("screen.html", http.FS(wm.staticFS))
+			wm.serveHTML(ctx, "screen.html")
 		})
 		screen.GET("/ws", wm.handleScreenWS)
 	}
 
 	r.GET("/console", func(c *gin.Context) {
-		c.FileFromFS("console.html", http.FS(wm.staticFS))
+		wm.serveHTML(c, "console.html")
 	})
 	api := r.Group("/api")
 	{
@@ -273,7 +348,7 @@ func (wm *WebMaster) Serve(host, port string) error {
 
 	wm.httpServer = &http.Server{
 		Addr:              host + ":" + port,
-		Handler:           wm.router,
+		Handler:           wm.prefixedHandler(false),
 		ReadHeaderTimeout: 10 * time.Second,
 		// WebSocket connections are hijacked, so a global write timeout would
 		// not help; keep the idle timeout for ordinary keep-alive requests.
@@ -281,6 +356,13 @@ func (wm *WebMaster) Serve(host, port string) error {
 	}
 
 	wm.Start()
+
+	if wm.gatewaySocket != "" {
+		if err := wm.startGatewaySocket(); err != nil {
+			log.Printf("[gateway] cannot listen on %s: %v (FN Connect remote access will not work)", wm.gatewaySocket, err)
+			wm.health.RecordError(CompHTTP, "gateway socket: "+err.Error())
+		}
+	}
 
 	log.Printf("WebScreen %s listening on %s (mode=%s, auth=%s)",
 		AppVersion, wm.httpServer.Addr, wm.modeName(), wm.authMode())
@@ -294,6 +376,35 @@ func (wm *WebMaster) Serve(host, port string) error {
 	return nil
 }
 
+// startGatewaySocket listens on the fnOS unified-gateway Unix socket.
+func (wm *WebMaster) startGatewaySocket() error {
+	_ = os.Remove(wm.gatewaySocket)
+	if dir := filepath.Dir(wm.gatewaySocket); dir != "" {
+		if err := os.MkdirAll(dir, 0o775); err != nil {
+			return fmt.Errorf("mkdir %s: %w", dir, err)
+		}
+	}
+	ln, err := net.Listen("unix", wm.gatewaySocket)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(wm.gatewaySocket, 0o666); err != nil {
+		log.Printf("[gateway] chmod socket: %v", err)
+	}
+	wm.gatewayServer = &http.Server{
+		Handler:           wm.prefixedHandler(true),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	go func() {
+		if err := wm.gatewayServer.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("[gateway] socket server stopped: %v", err)
+		}
+	}()
+	log.Printf("fnOS gateway socket listening on %s (prefix=%s)", wm.gatewaySocket, wm.gatewayPrefix)
+	return nil
+}
+
 // Close shuts the service down in order: stop accepting new work, stop the
 // supervisor, close every WebRTC session/agent, stop the adb manager.
 func (wm *WebMaster) Close() {
@@ -304,6 +415,12 @@ func (wm *WebMaster) Close() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = wm.httpServer.Shutdown(ctx)
 			cancel()
+		}
+		if wm.gatewayServer != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = wm.gatewayServer.Shutdown(ctx)
+			cancel()
+			_ = os.Remove(wm.gatewaySocket)
 		}
 
 		wm.supervisor.stop()

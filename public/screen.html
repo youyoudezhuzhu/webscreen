@@ -6,40 +6,40 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#17181c">
     <title>WebScreen</title>
-    <link rel="manifest" href="/static/manifest.json">
-    <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/static/app.css">
-    <script src="/static/i18n.js"></script>
-    <script src="/static/core.js" defer></script>
-    <script src="/static/protocol.js" defer></script>
+    <link rel="manifest" href="static/manifest.json">
+    <link rel="icon" href="static/logo.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="static/app.css">
+    <script src="static/i18n.js"></script>
+    <script src="static/core.js" defer></script>
+    <script src="static/protocol.js" defer></script>
     <!-- Input capabilities are always loaded (small, self-registering); each one
          is only initialised after the server reports the negotiated caps. -->
-    <script src="/static/capabilities/touch.js" defer></script>
-    <script src="/static/capabilities/keyboard.js" defer></script>
-    <script src="/static/capabilities/scroll.js" defer></script>
-    <script src="/static/capabilities/buttons.js" defer></script>
-    <script src="/static/capabilities/clipboard.js" defer></script>
-    <script src="/static/capabilities/backlight.js" defer></script>
-    <script src="/static/capabilities/keep_screen_on.js" defer></script>
-    <script src="/static/capabilities/linux_mouse.js" defer></script>
-    <script src="/static/capabilities/uhid_mouse.js" defer></script>
-    <script src="/static/capabilities/uhid_keyboard.js" defer></script>
-    <script src="/static/capabilities/uhid_volume.js" defer></script>
-    <script src="/static/capabilities/uhid_gamepad.js" defer></script>
-    <script src="/static/files.js" defer></script>
-    <script src="/static/wsplayer.js" defer></script>
-    <script src="/static/session.js" defer></script>
-    <script src="/static/screen.js" defer></script>
+    <script src="static/capabilities/touch.js" defer></script>
+    <script src="static/capabilities/keyboard.js" defer></script>
+    <script src="static/capabilities/scroll.js" defer></script>
+    <script src="static/capabilities/buttons.js" defer></script>
+    <script src="static/capabilities/clipboard.js" defer></script>
+    <script src="static/capabilities/backlight.js" defer></script>
+    <script src="static/capabilities/keep_screen_on.js" defer></script>
+    <script src="static/capabilities/linux_mouse.js" defer></script>
+    <script src="static/capabilities/uhid_mouse.js" defer></script>
+    <script src="static/capabilities/uhid_keyboard.js" defer></script>
+    <script src="static/capabilities/uhid_volume.js" defer></script>
+    <script src="static/capabilities/uhid_gamepad.js" defer></script>
+    <script src="static/files.js" defer></script>
+    <script src="static/wsplayer.js" defer></script>
+    <script src="static/session.js" defer></script>
+    <script src="static/screen.js" defer></script>
 </head>
 
 <body class="screen-page">
     <div class="wb" id="wb">
         <!-- ---------------------------------------------------------------- top bar -->
         <header class="wb-topbar" id="topbar">
-            <a class="btn btn--icon btn--subtle" id="btnBackConsole" href="/console"
+            <a class="btn btn--icon btn--subtle" id="btnBackConsole" href="console"
                 data-i18n-title="back_to_devices" aria-label="Back to devices">
                 <svg class="icon icon--18" aria-hidden="true">
-                    <use href="/static/icons.svg#i-back"></use>
+                    <use href="static/icons.svg#i-back"></use>
                 </svg>
             </a>
             <div class="wb-title-wrap">
@@ -53,26 +53,26 @@
                 </span>
                 <span class="wb-chip wb-chip--optional" id="latencyChip" hidden>
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-speed"></use>
+                        <use href="static/icons.svg#i-speed"></use>
                     </svg>
                     <span id="latencyText">—</span>
                 </span>
                 <span class="wb-chip wb-chip--optional" id="qualityChip" hidden>
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-resolution"></use>
+                        <use href="static/icons.svg#i-resolution"></use>
                     </svg>
                     <span id="qualityText">—</span>
                 </span>
                 <span class="wb-chip wb-chip--optional" id="controlChip" hidden>
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-shield"></use>
+                        <use href="static/icons.svg#i-shield"></use>
                     </svg>
                     <span id="controlChipText">—</span>
                 </span>
             </div>
             <button class="btn btn--sm wb-retry" id="btnRetry" hidden>
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-reconnect"></use>
+                    <use href="static/icons.svg#i-reconnect"></use>
                 </svg>
                 <span data-i18n="retry_now">立即重试</span>
             </button>
@@ -102,7 +102,7 @@
                     <div class="conn-overlay__desc" id="overlayDesc"></div>
                     <div class="row row--wrap" style="justify-content:center">
                         <button class="btn btn--primary" id="overlayRetry" data-i18n="retry_now">立即重试</button>
-                        <a class="btn" href="/console" data-i18n="back_to_devices">返回设备中心</a>
+                        <a class="btn" href="console" data-i18n="back_to_devices">返回设备中心</a>
                     </div>
                 </div>
             </div>
@@ -118,19 +118,19 @@
                 <button class="btn btn--icon btn--sm" id="btnZoomOut" data-i18n-title="zoom_out"
                     aria-label="Zoom out">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-zoom-out"></use>
+                        <use href="static/icons.svg#i-zoom-out"></use>
                     </svg>
                 </button>
                 <button class="btn btn--sm" id="zoomLabel" data-i18n-title="zoom">100%</button>
                 <button class="btn btn--icon btn--sm" id="btnZoomIn" data-i18n-title="zoom_in" aria-label="Zoom in">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-zoom-in"></use>
+                        <use href="static/icons.svg#i-zoom-in"></use>
                     </svg>
                 </button>
                 <button class="btn btn--icon btn--sm" id="btnZoomFit" data-i18n-title="zoom_fit"
                     aria-label="Fit">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-fit"></use>
+                        <use href="static/icons.svg#i-fit"></use>
                     </svg>
                 </button>
             </div>
@@ -140,89 +140,89 @@
         <footer class="wb-actionbar" id="actionbar" role="toolbar" aria-label="Android controls">
             <button class="action-btn" type="button" data-key-action="back">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-back"></use>
+                    <use href="static/icons.svg#i-back"></use>
                 </svg>
                 <span data-i18n="key_back">返回</span>
             </button>
             <button class="action-btn" type="button" data-key-action="home">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-home"></use>
+                    <use href="static/icons.svg#i-home"></use>
                 </svg>
                 <span data-i18n="key_home">主页</span>
             </button>
             <button class="action-btn" type="button" data-key-action="recents">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-recents"></use>
+                    <use href="static/icons.svg#i-recents"></use>
                 </svg>
                 <span data-i18n="key_recents">多任务</span>
             </button>
             <div class="action-sep"></div>
             <button class="action-btn" type="button" data-key-action="power">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-power"></use>
+                    <use href="static/icons.svg#i-power"></use>
                 </svg>
                 <span data-i18n="key_power">电源</span>
             </button>
             <button class="action-btn" type="button" data-key-action="lock">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-lock"></use>
+                    <use href="static/icons.svg#i-lock"></use>
                 </svg>
                 <span data-i18n="key_lock">锁屏</span>
             </button>
             <div class="action-sep"></div>
             <button class="action-btn" type="button" data-key-action="volume_down">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-volume-down"></use>
+                    <use href="static/icons.svg#i-volume-down"></use>
                 </svg>
                 <span data-i18n="key_volume_down">音量 −</span>
             </button>
             <button class="action-btn" type="button" data-key-action="volume_up">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-volume-up"></use>
+                    <use href="static/icons.svg#i-volume-up"></use>
                 </svg>
                 <span data-i18n="key_volume_up">音量 +</span>
             </button>
             <button class="action-btn" type="button" data-key-action="mute">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-mute"></use>
+                    <use href="static/icons.svg#i-mute"></use>
                 </svg>
                 <span data-i18n="key_mute">静音</span>
             </button>
             <div class="action-sep"></div>
             <button class="action-btn" type="button" id="btnRotate" data-key-action="rotate">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-rotate"></use>
+                    <use href="static/icons.svg#i-rotate"></use>
                 </svg>
                 <span data-i18n="key_rotate">旋转</span>
             </button>
             <button class="action-btn" type="button" id="btnScreenshot">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-screenshot"></use>
+                    <use href="static/icons.svg#i-screenshot"></use>
                 </svg>
                 <span data-i18n="key_screenshot">截图</span>
             </button>
             <button class="action-btn" type="button" id="btnClipboard">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-clipboard"></use>
+                    <use href="static/icons.svg#i-clipboard"></use>
                 </svg>
                 <span data-i18n="key_clipboard">剪贴板</span>
             </button>
             <button class="action-btn" type="button" id="btnVirtualKeyboard">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-keyboard"></use>
+                    <use href="static/icons.svg#i-keyboard"></use>
                 </svg>
                 <span data-i18n="key_keyboard">键盘</span>
             </button>
             <button class="action-btn" type="button" id="btnFullscreenBottom">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-fullscreen"></use>
+                    <use href="static/icons.svg#i-fullscreen"></use>
                 </svg>
                 <span data-i18n="key_fullscreen">全屏</span>
             </button>
             <div class="action-sep"></div>
             <button class="action-btn" type="button" id="btnDrawerBottom">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-settings"></use>
+                    <use href="static/icons.svg#i-settings"></use>
                 </svg>
                 <span data-i18n="advanced">高级</span>
             </button>
@@ -244,7 +244,7 @@
             <button class="btn btn--icon btn--subtle" id="drawerClose" data-i18n-title="close_panel"
                 aria-label="Close panel">
                 <svg class="icon" aria-hidden="true">
-                    <use href="/static/icons.svg#i-close"></use>
+                    <use href="static/icons.svg#i-close"></use>
                 </svg>
             </button>
         </div>
@@ -254,7 +254,7 @@
             <section class="drawer-section">
                 <div class="drawer-section__title">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-shield"></use>
+                        <use href="static/icons.svg#i-shield"></use>
                     </svg>
                     <span data-i18n="control_mode">控制模式</span>
                 </div>
@@ -283,7 +283,7 @@
             <section class="drawer-section">
                 <div class="drawer-section__title">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-shield"></use>
+                        <use href="static/icons.svg#i-shield"></use>
                     </svg>
                     <span data-i18n="capture_mode_title">屏幕采集模式</span>
                 </div>
@@ -311,7 +311,7 @@
             <section class="drawer-section">
                 <div class="drawer-section__title">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-video"></use>
+                        <use href="static/icons.svg#i-video"></use>
                     </svg>
                     <span data-i18n="stream_quality">串流画质</span>
                 </div>
@@ -381,7 +381,7 @@
             <section class="drawer-section">
                 <div class="drawer-section__title">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-pulse"></use>
+                        <use href="static/icons.svg#i-pulse"></use>
                     </svg>
                     <span data-i18n="metrics_live">实时指标</span>
                 </div>
@@ -430,44 +430,44 @@
             <section class="drawer-section">
                 <div class="drawer-section__title">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-mouse"></use>
+                        <use href="static/icons.svg#i-mouse"></use>
                     </svg>
                     <span data-i18n="input_privacy">输入与隐私</span>
                 </div>
                 <div class="toggle-grid">
                     <button class="toggle-tile" type="button" id="btnUhidMouse" aria-pressed="false">
                         <svg class="icon" aria-hidden="true">
-                            <use href="/static/icons.svg#i-mouse"></use>
+                            <use href="static/icons.svg#i-mouse"></use>
                         </svg>
                         <span data-i18n="uhid_mouse">UHID 鼠标</span>
                     </button>
                     <button class="toggle-tile" type="button" id="btnUhidKeyboard" aria-pressed="false">
                         <svg class="icon" aria-hidden="true">
-                            <use href="/static/icons.svg#i-keyboard"></use>
+                            <use href="static/icons.svg#i-keyboard"></use>
                         </svg>
                         <span data-i18n="uhid_keyboard">UHID 键盘</span>
                     </button>
                     <button class="toggle-tile" type="button" id="btnUhidGamepad" aria-pressed="false">
                         <svg class="icon" aria-hidden="true">
-                            <use href="/static/icons.svg#i-gamepad"></use>
+                            <use href="static/icons.svg#i-gamepad"></use>
                         </svg>
                         <span data-i18n="uhid_gamepad">虚拟手柄</span>
                     </button>
                     <button class="toggle-tile" type="button" id="btnScreenOff" aria-pressed="false">
                         <svg class="icon" aria-hidden="true">
-                            <use href="/static/icons.svg#i-screen-off"></use>
+                            <use href="static/icons.svg#i-screen-off"></use>
                         </svg>
                         <span data-action-label data-i18n="screen_off">黑屏（隐私保护）</span>
                     </button>
                     <button class="toggle-tile" type="button" id="btnScreenState" aria-pressed="false">
                         <svg class="icon" aria-hidden="true">
-                            <use href="/static/icons.svg#i-power"></use>
+                            <use href="static/icons.svg#i-power"></use>
                         </svg>
                         <span data-i18n="screen_state_off">熄屏</span>
                     </button>
                     <button class="toggle-tile" type="button" id="btnWakeLock" aria-pressed="true">
                         <svg class="icon" aria-hidden="true">
-                            <use href="/static/icons.svg#i-eye"></use>
+                            <use href="static/icons.svg#i-eye"></use>
                         </svg>
                         <span data-i18n="keep_awake">保持常亮</span>
                     </button>
@@ -479,7 +479,7 @@
             <section class="drawer-section">
                 <div class="drawer-section__title">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-fit"></use>
+                        <use href="static/icons.svg#i-fit"></use>
                     </svg>
                     <span data-i18n="view_options">视图</span>
                 </div>
@@ -495,7 +495,7 @@
                         <input class="switch" id="optHud" type="checkbox" checked>
                     </div>
                 </div>
-                <a class="btn" href="/console#/diagnostics" data-i18n="nav_diagnostics">连接诊断</a>
+                <a class="btn" href="console#/diagnostics" data-i18n="nav_diagnostics">连接诊断</a>
             </section>
             </div><!-- /drawerPaneSettings -->
 

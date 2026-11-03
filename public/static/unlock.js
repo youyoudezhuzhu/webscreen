@@ -113,7 +113,7 @@
     try {
       let res;
       try {
-        res = await fetch('/api/unlock', {
+        res = await fetch(WS.url('api/unlock'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
           credentials: 'same-origin',
@@ -268,7 +268,7 @@
       if (info && info.enabled === false) {
         setStatus(i18n.t('unlock_auth_disabled'), 'success');
         dom.pad.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
-        setTimeout(function () { location.replace('/console'); }, 600);
+        setTimeout(function () { location.replace(WS.url('console')); }, 600);
       }
     } catch (e) { /* ignore: the unlock form still works */ }
   }

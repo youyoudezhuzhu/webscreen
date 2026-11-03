@@ -348,7 +348,7 @@
   /* ------------------------------------------------------------ actions */
   async function downloadEntry(entry) {
     try {
-      const res = await fetch('/api/files/download?device_id=' + encodeURIComponent(deviceID()) +
+      const res = await fetch(WS.url('api/files/download') + '?device_id=' + encodeURIComponent(deviceID()) +
         '&path=' + encodeURIComponent(entry.path), { credentials: 'same-origin' });
       if (res.status === 401) { WS.redirectToUnlock(); return; }
       if (!res.ok) {
@@ -433,7 +433,7 @@
     dom.progressLabel.textContent = i18n.t('upload_progress', { name: list[0].name, percent: 0 });
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/files/upload', true);
+    xhr.open('POST', WS.url('api/files/upload'), true);
     xhr.withCredentials = true;
     xhr.upload.addEventListener('progress', function (ev) {
       if (!ev.lengthComputable) return;
@@ -490,7 +490,7 @@
     form.append('device_id', deviceID());
     form.append('file', file, file.name);
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/files/install-apk', true);
+    xhr.open('POST', WS.url('api/files/install-apk'), true);
     xhr.withCredentials = true;
     xhr.addEventListener('load', function () {
       state.installing = false;

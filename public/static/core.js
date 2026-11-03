@@ -54,7 +54,7 @@
   function icon(name, cls) {
     const safe = String(name || '').replace(/[^a-z0-9-]/gi, '');
     return '<svg class="icon' + (cls ? ' ' + cls : '') + '" aria-hidden="true" focusable="false">' +
-      '<use href="/static/icons.svg#i-' + safe + '"></use></svg>';
+      '<use href="static/icons.svg#i-' + safe + '"></use></svg>';
   }
 
   /** Replace an element's content with a sprite icon + safe label text. */
@@ -110,6 +110,21 @@
   }
   function sessionRemove(key) {
     try { sessionStorage.removeItem(PREFIX + key); } catch (e) { /* ignore */ }
+  }
+
+  /* ------------------------------------------------------- base path --- */
+  // The app can be served at the server root (direct LAN access) or below
+  // /app/<appname>/ when reached through the fnOS unified gateway (FN Connect).
+  // The server injects window.__WS_BASE__ and a matching <base href>.
+  const BASE = (function () {
+    const b = (typeof window.__WS_BASE__ === 'string' && window.__WS_BASE__) ? window.__WS_BASE__ : '/';
+    return b.charAt(b.length - 1) === '/' ? b : b + '/';
+  })();
+  function url(path) {
+    if (!path) return BASE;
+    const p = String(path);
+    if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(p) || p.indexOf('data:') === 0 || p.indexOf('blob:') === 0) return p;
+    return BASE + p.replace(/^\/+/, '');
   }
 
   /* --------------------------------------------------------- settings */
@@ -189,7 +204,7 @@
     if (authRedirecting) return;
     authRedirecting = true;
     const next = encodeURIComponent(location.pathname + location.search);
-    location.replace('/unlock?next=' + next);
+    location.replace(url('unlock') + '?next=' + next);
   }
 
   /**
@@ -200,6 +215,7 @@
    */
   async function api(path, opts) {
     opts = opts || {};
+    path = url(path);
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timeoutMs = opts.timeoutMs || 20000;
     let timer = null;
@@ -614,8 +630,8 @@
     settings: { defaults: DEFAULT_SETTINGS, get: getSettings, set: setSettings },
     // theme
     theme: { current: currentThemeMode, set: setTheme, apply: applyTheme, onChange: onThemeChange },
-    // HTTP
-    api: api, apiBlob: apiBlob, ApiError: ApiError,
+    // HTTP / deployment base
+    api: api, apiBlob: apiBlob, ApiError: ApiError, url: url, base: BASE,
     // feedback
     toast: toast, dialog: openDialog, closeDialog: closeDialog, confirm: confirmDialog, prompt: promptDialog,
     // logs

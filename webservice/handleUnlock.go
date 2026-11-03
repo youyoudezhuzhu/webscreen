@@ -90,7 +90,9 @@ func (wm *WebMaster) handleUnlock(c *gin.Context) {
 		return
 	}
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie("auth_token", token, 3600*2, "/", "", false, true)
+	// Scope the cookie to the deployment base so it does not leak into the
+	// rest of the fnOS web UI when served through the unified gateway.
+	c.SetCookie("auth_token", token, 3600*2, wm.baseFor(c), "", false, true)
 	wm.unlockMu.Lock()
 	delete(wm.UnlockAttemptRecords, sIP)
 	wm.unlockMu.Unlock()
@@ -119,7 +121,7 @@ func (wm *WebMaster) pruneUnlockRecordsLocked(now time.Time) {
 // handleLogout clears the session cookie.
 func (wm *WebMaster) handleLogout(c *gin.Context) {
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie("auth_token", "", -1, "/", "", false, true)
+	c.SetCookie("auth_token", "", -1, wm.baseFor(c), "", false, true)
 	c.JSON(http.StatusOK, gin.H{"result": "success"})
 }
 

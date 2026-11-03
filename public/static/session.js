@@ -266,7 +266,7 @@
         if (this.destroyed || this.pc !== pc) return;
 
         const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(protocol + '//' + location.host + '/screen/ws');
+        const ws = new WebSocket(protocol + '//' + location.host + (window.WS ? WS.url('screen/ws') : '/screen/ws'));
         this.ws = ws;
         window.ws = ws;
         ws.binaryType = 'arraybuffer';
@@ -349,7 +349,7 @@
           return;
         }
         const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(protocol + '//' + location.host + '/screen/ws?transport=ws');
+        const ws = new WebSocket(protocol + '//' + location.host + (window.WS ? WS.url('screen/ws') : '/screen/ws') + '?transport=ws');
         this.ws = ws;
         window.ws = ws;
         window.wsTransport = true;

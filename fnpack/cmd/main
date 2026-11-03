@@ -20,6 +20,10 @@ ADB_FLAG="${TRIM_PKGVAR}/adb-started-by-app"
 BIN_DIR="${TRIM_APPDEST}/bin"
 PORT="${webscreen_port:-8079}"
 PIN_FILE="${TRIM_PKGVAR}/pin.txt"
+# fnOS 统一网关：远程访问（FN Connect）经 /app/webscreen/ 转发到该 Unix socket
+GW_SOCKET="${TRIM_APPDEST}/webscreen.sock"
+export WEBScreen_GATEWAY_SOCKET="${WEBScreen_GATEWAY_SOCKET:-${GW_SOCKET}}"
+export WEBScreen_GATEWAY_PREFIX="${WEBScreen_GATEWAY_PREFIX:-/app/webscreen}"
 
 # 设备注册表（自定义名称 / 无线地址）落在应用数据目录，升级不丢
 export webscreen_datadir="${TRIM_PKGVAR}"
@@ -169,6 +173,14 @@ start_process() {
         done
     fi
 
+    # 清掉上次残留的网关 socket（进程崩溃时不会自动删除）
+    rm -f "${GW_SOCKET}" 2>/dev/null || true
+    # 统一网关要求 socket 所在目录对运行用户可写
+    if [ "${RUN_USER}" != "root" ] && id "${RUN_USER}" >/dev/null 2>&1; then
+        chgrp "${RUN_USER}" "${TRIM_APPDEST}" 2>/dev/null || true
+        chmod 775 "${TRIM_APPDEST}" 2>/dev/null || true
+    fi
+
     # webscreen 通过 GetADBPath() 先找 ./adb，因此必须在其安装目录启动
     cd "${BIN_DIR}" || return 1
     chmod +x "${BIN_DIR}/webscreen" "${BIN_DIR}/adb" 2>/dev/null || true
@@ -264,6 +276,7 @@ stop_process() {
         rm -f "${ADB_FLAG}"
     fi
 
+    rm -f "${GW_SOCKET}" 2>/dev/null || true
     log_msg "webscreen 已停止。"
     return 0
 }

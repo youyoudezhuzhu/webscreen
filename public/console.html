@@ -6,14 +6,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#eef0f4">
     <title>WebScreen Console</title>
-    <link rel="manifest" href="/static/manifest.json">
-    <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/static/app.css">
-    <script src="/static/i18n.js"></script>
-    <script src="/static/core.js" defer></script>
-    <script src="/static/console.js" defer></script>
-    <script src="/static/diagnostics.js" defer></script>
-    <script src="/static/settings.js" defer></script>
+    <link rel="manifest" href="static/manifest.json">
+    <link rel="icon" href="static/logo.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="static/app.css">
+    <script src="static/i18n.js"></script>
+    <script src="static/core.js" defer></script>
+    <script src="static/console.js" defer></script>
+    <script src="static/diagnostics.js" defer></script>
+    <script src="static/settings.js" defer></script>
 </head>
 
 <body>
@@ -23,7 +23,7 @@
             <div class="brand">
                 <span class="brand__logo">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-logo"></use>
+                        <use href="static/icons.svg#i-logo"></use>
                     </svg>
                 </span>
                 <div class="brand__text">
@@ -34,19 +34,19 @@
             <nav class="nav-list" aria-label="Main navigation">
                 <a class="nav-item" href="#/devices" data-route="devices" aria-current="page">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-devices"></use>
+                        <use href="static/icons.svg#i-devices"></use>
                     </svg>
                     <span class="nav-item__label" data-i18n="nav_devices">设备中心</span>
                 </a>
                 <a class="nav-item" href="#/diagnostics" data-route="diagnostics">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-pulse"></use>
+                        <use href="static/icons.svg#i-pulse"></use>
                     </svg>
                     <span class="nav-item__label" data-i18n="nav_diagnostics">连接诊断</span>
                 </a>
                 <a class="nav-item" href="#/settings" data-route="settings">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-settings"></use>
+                        <use href="static/icons.svg#i-settings"></use>
                     </svg>
                     <span class="nav-item__label" data-i18n="nav_settings">设置</span>
                 </a>
@@ -70,12 +70,12 @@
                 <button class="btn btn--icon btn--subtle" id="cmdRefresh" data-i18n-title="refresh"
                     aria-label="Refresh">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-refresh"></use>
+                        <use href="static/icons.svg#i-refresh"></use>
                     </svg>
                 </button>
                 <button class="btn btn--icon btn--subtle" id="themeBtn" data-i18n-title="theme" aria-label="Theme">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-theme-auto"></use>
+                        <use href="static/icons.svg#i-theme-auto"></use>
                     </svg>
                 </button>
                 <select class="select" id="langSelect" data-i18n-title="language" aria-label="Language"
@@ -86,7 +86,7 @@
                 <button class="btn btn--icon btn--subtle" id="logoutBtn" data-i18n-title="logout" aria-label="Sign out"
                     hidden>
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-logout"></use>
+                        <use href="static/icons.svg#i-logout"></use>
                     </svg>
                 </button>
             </header>
@@ -98,19 +98,19 @@
                     <div class="row row--wrap" style="gap:6px">
                         <button class="btn btn--sm" id="rescanBtn">
                             <svg class="icon" aria-hidden="true">
-                                <use href="/static/icons.svg#i-usb"></use>
+                                <use href="static/icons.svg#i-usb"></use>
                             </svg>
                             <span data-i18n="rescan_usb">重新扫描 USB</span>
                         </button>
                         <button class="btn btn--sm" id="pairBtn">
                             <svg class="icon" aria-hidden="true">
-                                <use href="/static/icons.svg#i-wifi"></use>
+                                <use href="static/icons.svg#i-wifi"></use>
                             </svg>
                             <span data-i18n="wireless_pair">无线配对</span>
                         </button>
                         <button class="btn btn--primary btn--sm" id="addWirelessBtn">
                             <svg class="icon" aria-hidden="true">
-                                <use href="/static/icons.svg#i-add"></use>
+                                <use href="static/icons.svg#i-add"></use>
                             </svg>
                             <span data-i18n="add_wireless">添加无线设备</span>
                         </button>
@@ -145,7 +145,7 @@
                 <div class="toolbar" role="search">
                     <div class="input-group toolbar__search">
                         <svg class="icon" aria-hidden="true">
-                            <use href="/static/icons.svg#i-search"></use>
+                            <use href="static/icons.svg#i-search"></use>
                         </svg>
                         <input class="input" type="search" id="deviceSearch" data-i18n="search_devices"
                             placeholder="搜索名称、型号或序列号…" autocomplete="off">
@@ -163,7 +163,7 @@
                     <div class="toolbar__spacer"></div>
                     <button class="btn btn--sm btn--subtle" id="toggleIgnoredBtn" hidden>
                         <svg class="icon" aria-hidden="true">
-                            <use href="/static/icons.svg#i-eye"></use>
+                            <use href="static/icons.svg#i-eye"></use>
                         </svg>
                         <span id="toggleIgnoredLabel" data-i18n="hide_ignored">已忽略设备</span>
                     </button>
@@ -186,7 +186,7 @@
                         <div class="panel__head">
                             <div class="panel__title" id="eventsTitle">
                                 <svg class="icon" aria-hidden="true">
-                                    <use href="/static/icons.svg#i-terminal"></use>
+                                    <use href="static/icons.svg#i-terminal"></use>
                                 </svg>
                                 <span data-i18n="device_events">设备事件</span>
                             </div>
@@ -194,7 +194,7 @@
                                 <button class="btn btn--icon btn--sm btn--subtle" id="eventsCopyBtn"
                                     data-i18n-title="copy_logs" aria-label="Copy logs">
                                     <svg class="icon" aria-hidden="true">
-                                        <use href="/static/icons.svg#i-copy"></use>
+                                        <use href="static/icons.svg#i-copy"></use>
                                     </svg>
                                 </button>
                             </div>
@@ -207,7 +207,7 @@
                         <div class="panel__head">
                             <div class="panel__title" id="ignoredTitle">
                                 <svg class="icon" aria-hidden="true">
-                                    <use href="/static/icons.svg#i-eye"></use>
+                                    <use href="static/icons.svg#i-eye"></use>
                                 </svg>
                                 <span data-i18n="hide_ignored">已忽略设备</span>
                             </div>
@@ -240,7 +240,7 @@
                 <button class="btn btn--icon btn--subtle" id="detailClose" data-i18n-title="close"
                     aria-label="Close">
                     <svg class="icon" aria-hidden="true">
-                        <use href="/static/icons.svg#i-close"></use>
+                        <use href="static/icons.svg#i-close"></use>
                     </svg>
                 </button>
             </div>

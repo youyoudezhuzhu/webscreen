@@ -147,16 +147,26 @@ GET /screen/ws -> 403
 
 ## 3.4 远程访问（FN Connect / 反向代理）
 
-WebScreen 默认用 WebRTC 传输画面，需要浏览器能直连 NAS 的 UDP/主机候选。通过
-**飞牛 FN Connect** 或仅转发 HTTP(S) 的隧道访问时，界面能加载但 WebRTC 媒体穿不过去，
-表现为"一直连接中/没有画面"。
+通过 **飞牛 FN Connect** 远程访问时，流量只能走飞牛统一网关（HTTP + WebSocket），
+WebRTC 媒体（UDP）无法穿透。因此 1.4.6 起改用 fnOS 官方推荐的接入方式：
 
-1.4.5 起会自动处理：检测到 WebRTC 建立失败后**自动切换 WebSocket 传输**（媒体走同一条
-WSS 连接，浏览器用 WebCodecs 解码），画面正常；该模式**暂不支持音频**，UI 会自动隐藏音频能力。
-也可以在「设置 → 传输方式」手动选「仅 WebSocket（远程兼容）」。
+1. **统一网关入口**：`app/ui/config` 注册
+   `gatewayPrefix=/app/webscreen` + `gatewaySocket=webscreen.sock`，
+   桌面入口 URL 变为 `/app/webscreen/`；
+2. 后端同时监听 `$TRIM_APPDEST/webscreen.sock`（权限 0666），并剥掉网关不剥离的
+   `/app/webscreen` 前缀；前端所有 URL 走 `<base>`，因此网关/直连两种访问方式都能用；
+3. 网关已完成 fnOS 登录校验并注入 `X-Trim-Userid`，WebScreen 信任该头（仅 Unix socket
+   监听器设置 `X-WS-Gateway` 标记，TCP 端口不可伪造），**FN Connect 下免二次 PIN 登录**；
+4. 画面传输自动选择：局域网 WebRTC；远程/隧道环境下 WebRTC 失败会**自动回退 WebSocket**
+   （WebCodecs 解码，**暂不支持音频**）。
 
-要求：浏览器需支持 WebCodecs（Chrome/Edge 等桌面浏览器），且页面处于安全上下文
-（FN Connect 的 HTTPS 地址满足）。若浏览器不支持会给出明确提示，不会静默黑屏。
+访问方式：
+- 局域网直连：`http://<NAS>:8079/console`（保持可用，走 TCP）
+- FN Connect / 应用中心入口：`https://<fnconnect域名>/app/webscreen/`（走网关）
+
+要求：浏览器需支持 WebCodecs（Chrome/Edge 等桌面浏览器），远程 HTTPS 地址满足安全上下文；
+不支持时会给出明确提示，不会静默黑屏。升级到 1.4.6 后请在应用中心重新启动应用，
+让 fnOS 读取新的网关入口配置。
 
 ## 4. 设备管理
 

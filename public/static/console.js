@@ -402,7 +402,7 @@
     WS.sessionSet('device_configs_now', finalConfig);
     const id = [finalConfig.device_type, finalConfig.device_id, finalConfig.device_ip, finalConfig.device_port].join('_');
     WS.addLog('info', 'ui', 'starting stream for ' + finalConfig.device_id + ' (' + finalConfig.device_ip + ':' + finalConfig.device_port + ')');
-    location.assign('/screen/' + encodeURIComponent(id));
+    location.assign(WS.url('screen/' + encodeURIComponent(id)));
   }
 
   /* -------------------------------------------------------- device cards */
@@ -534,7 +534,7 @@
     setText(refs.streamLabel, i18n.t('start_stream'));
     refs.streamBtn.title = dev.online ? i18n.t('start_stream') : i18n.t('device_offline');
     const powerIcon = refs.powerBtn.querySelector('use');
-    if (powerIcon) powerIcon.setAttribute('href', dev.online ? '/static/icons.svg#i-unplug' : '/static/icons.svg#i-plug');
+    if (powerIcon) powerIcon.setAttribute('href', dev.online ? 'static/icons.svg#i-unplug' : 'static/icons.svg#i-plug');
     const powerLabel = dev.online ? i18n.t('disconnect') : i18n.t('reconnect');
     refs.powerBtn.title = powerLabel;
     refs.powerBtn.setAttribute('aria-label', powerLabel);
@@ -1357,7 +1357,7 @@
   function logout() {
     WS.api('/api/auth/logout', { method: 'POST', allow401: true })
       .catch(function () { /* best effort */ })
-      .finally(function () { location.replace('/unlock'); });
+      .finally(function () { location.replace(WS.url('unlock')); });
   }
   function bindShell() {
     dom.cmdRefresh.addEventListener('click', function () {

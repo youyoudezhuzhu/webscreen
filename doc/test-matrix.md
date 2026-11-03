@@ -62,6 +62,9 @@
 | Root 特权采集：UHID | ⚠️ 已知限制 | 特权模式 server 以 uid 1000 运行，不在 `uhid` 组 → `can_uhid=false`（触摸/键盘/剪贴板走控制通道仍可用） |
 | 远程访问：WebSocket 传输（1.4.5） | ✅ 已验证（真机 + 真实 Chrome） | 强制 `transport=websocket`：画面 588×1440、`mean_luma` 与 WebRTC 一致（230.87 vs 230.89）；触摸事件经 WS 到达服务端并注入（日志 4 条 type=0x02） |
 | 远程访问：WebRTC 失败自动回退 | ✅ 已验证（模拟） | 测试中让 `RTCPeerConnection` 构造抛错（等价于隧道内无法 WebRTC），会话自动切换 WebSocket 并出画面；服务端日志出现 `[ws-media] serving device ...` |
+| 统一网关：前缀路由（1.4.6） | ✅ 已验证（本地模拟网关） | Unix socket 0666；`/app/webscreen/healthz`、`/console`、`/screen/...`、`/static/*`、`/api/*` 全部 200；裸前缀 307；HTML 注入 `<base href="/app/webscreen/">`；直连根路径回归 200 |
+| 统一网关：浏览器端到端 | ✅ 已验证（真实 Chrome + WebSocket 代理） | 经 `/app/webscreen/console` 加载 0 个 HTTP 错误，串流页正确解析设备配置，WebSocket 媒体出画面 588×1440（mean_luma 240.87） |
+| 统一网关：SSO 信任 | ✅ 已验证（模拟 X-Trim-Userid） | 开 PIN 时网关注入用户头可免登录进入控制台；TCP 直连无法伪造（监听器会删除该头） |
 | 远程访问：FN Connect 真实环境 | ⚠️ 待用户在真实 FN Connect 下确认 | 本地以「WebRTC 不可用」模拟覆盖了同样的失败路径；真实隧道差异（WebSocket 路径、鉴权）需用户实测 |
 | 设备卡片操作按钮（1.4.5） | ✅ 已验证（真实 Chrome） | 4 个按钮 35×35px（原 27px 的 1.3 倍），与「开始串流」同一行（卡片底栏高度 43px） |
 | 前端：触屏/物理键盘的实际手感、坐标映射真人操作、虚拟键盘组合键语义 | ❌ 未验证 | 需人工在真机浏览器逐项操作确认 |
