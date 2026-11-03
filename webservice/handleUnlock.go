@@ -1,6 +1,7 @@
 package webservice
 
 import (
+	"log"
 	"net/http"
 	"time"
 
@@ -13,8 +14,23 @@ type UnlockAttemptRecord struct {
 	LockUntil time.Time
 }
 
+const (
+	unlockMaxAttempts = 5
+	unlockLockPeriod  = 10 * time.Minute
+	// unlockRecordTTL bounds the failed-attempt map so a stream of unique
+	// source addresses cannot grow it without limit (it used to be an
+	// unsynchronised map that was never cleaned up).
+	unlockRecordTTL = 30 * time.Minute
+	maxUnlockSeen   = 4096
+)
+
 // User need to enter correct PIN to unlock the web access
 func (wm *WebMaster) handleUnlock(c *gin.Context) {
+	if !wm.authEnabled() {
+		c.JSON(http.StatusOK, gin.H{"result": "success", "message": "authentication is disabled"})
+		return
+	}
+
 	var req struct {
 		PIN string `json:"pin"`
 	}
@@ -22,42 +38,45 @@ func (wm *WebMaster) handleUnlock(c *gin.Context) {
 		c.JSON(400, gin.H{"result": "error", "message": "Invalid request"})
 		return
 	}
+
 	sIP := c.ClientIP()
-	var record UnlockAttemptRecord
+	now := time.Now()
+
+	wm.unlockMu.Lock()
 	record, ok := wm.UnlockAttemptRecords[sIP]
-	if ok {
-		if record.IsLocked {
-			if time.Now().Before(record.LockUntil) {
-				c.JSON(200, gin.H{"result": "failed", "message": "Too many attempts, please try again later", "leftTries": 0, "lockUntil": record.LockUntil})
-				return
-			} else {
-				// Unlock the record
-				record.IsLocked = false
-				record.Attempts = 0
-				wm.UnlockAttemptRecords[sIP] = record
-			}
-		}
-		if record.Attempts >= 5 {
-			record.IsLocked = true
-			record.LockUntil = time.Now().Add(10 * time.Minute)
-			wm.UnlockAttemptRecords[sIP] = record
-
-			c.JSON(200, gin.H{"result": "failed", "message": "Too many attempts, please try again later", "leftTries": 0, "lockUntil": record.LockUntil})
-			return
-		}
-	} else {
-		record = UnlockAttemptRecord{
-			Attempts:  0,
-			IsLocked:  false,
-			LockUntil: time.Time{},
-		}
-		wm.UnlockAttemptRecords[sIP] = record
+	if ok && record.IsLocked && now.After(record.LockUntil) {
+		// Lockout expired.
+		record = UnlockAttemptRecord{}
+		ok = false
 	}
+	if ok && record.IsLocked {
+		wm.unlockMu.Unlock()
+		c.JSON(200, gin.H{
+			"result":    "failed",
+			"message":   "Too many attempts, please try again later",
+			"leftTries": 0,
+			"lockUntil": record.LockUntil,
+		})
+		return
+	}
+	wm.unlockMu.Unlock()
 
-	if req.PIN != wm.pin {
-		c.JSON(200, gin.H{"result": "failed", "message": "Incorrect PIN", "leftTries": 5 - record.Attempts})
+	if !wm.pinMatches(req.PIN) {
+		wm.unlockMu.Lock()
 		record.Attempts++
+		record.IsLocked = record.Attempts >= unlockMaxAttempts
+		if record.IsLocked {
+			record.LockUntil = now.Add(unlockLockPeriod)
+		}
 		wm.UnlockAttemptRecords[sIP] = record
+		wm.pruneUnlockRecordsLocked(now)
+		wm.unlockMu.Unlock()
+
+		left := unlockMaxAttempts - record.Attempts
+		if left < 0 {
+			left = 0
+		}
+		c.JSON(200, gin.H{"result": "failed", "message": "Incorrect PIN", "leftTries": left})
 		return
 	}
 
@@ -66,18 +85,76 @@ func (wm *WebMaster) handleUnlock(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Token Generation Failed"})
 		return
 	}
+	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie("auth_token", token, 3600*2, "/", "", false, true)
-	c.JSON(200, gin.H{"result": "success", "message": "Unlocked", "token": token})
+	wm.unlockMu.Lock()
 	delete(wm.UnlockAttemptRecords, sIP)
+	wm.unlockMu.Unlock()
+	c.JSON(200, gin.H{"result": "success", "message": "Unlocked", "token": token})
 }
 
-// Set a new PIN for web access
-// func (wm *WebMaster) handleSetPIN(c *gin.Context) {
-// 	var req struct {
-// 		NewPIN string `json:"new_pin"`
-// 	}
-// 	if err := c.BindJSON(&req); err != nil {
-// 		c.JSON(400, gin.H{"error": "Invalid request"})
-// 		return
-// 	}
-// }
+// pruneUnlockRecordsLocked drops expired lockout records. Caller holds unlockMu.
+func (wm *WebMaster) pruneUnlockRecordsLocked(now time.Time) {
+	// Fast path: nothing to do until the map grows beyond a normal number of
+	// clients that mistyped a PIN.
+	if len(wm.UnlockAttemptRecords) <= maxUnlockSeen {
+		return
+	}
+	for ip, rec := range wm.UnlockAttemptRecords {
+		expired := !rec.IsLocked && now.Sub(rec.LockUntil) > unlockRecordTTL
+		if rec.IsLocked && now.After(rec.LockUntil.Add(unlockRecordTTL)) {
+			expired = true
+		}
+		if expired {
+			delete(wm.UnlockAttemptRecords, ip)
+		}
+	}
+}
+
+// handleLogout clears the session cookie.
+func (wm *WebMaster) handleLogout(c *gin.Context) {
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("auth_token", "", -1, "/", "", false, true)
+	c.JSON(http.StatusOK, gin.H{"result": "success"})
+}
+
+// handleSetPIN enables, changes or disables PIN authentication at runtime and
+// persists the choice so it survives a restart.
+func (wm *WebMaster) handleSetPIN(c *gin.Context) {
+	var req struct {
+		Enabled bool   `json:"enabled"`
+		PIN     string `json:"pin"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	if req.Enabled {
+		if !isSixDigits(req.PIN) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "PIN must be exactly 6 digits"})
+			return
+		}
+		if err := SavePIN(req.PIN); err != nil {
+			log.Printf("[auth] cannot persist PIN: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "cannot persist PIN: " + err.Error()})
+			return
+		}
+		wm.SetPIN(req.PIN)
+		c.JSON(http.StatusOK, gin.H{"result": "success", "enabled": true})
+		return
+	}
+
+	// Disabling authentication is a deliberate, risky action: the caller must
+	// say so explicitly with enabled=false (the UI shows a confirmation).
+	if err := SavePIN(""); err != nil {
+		log.Printf("[auth] cannot clear PIN file: %v", err)
+	}
+	wm.SetPIN("")
+	log.Printf("[auth] authentication disabled via API by %s", c.ClientIP())
+	c.JSON(http.StatusOK, gin.H{
+		"result":  "success",
+		"enabled": false,
+		"warning": "无认证模式已开启：局域网内任何人都可以控制设备，请仅在可信网络中使用。",
+	})
+}

@@ -1,20 +1,52 @@
 #!/bin/bash
-
-### This script is called after the user upgrades the application.
+### 升级后：修正权限并把服务重新拉起。
+###
+### 只做 chmod 不 start 是「升级后功能没变」的另一半原因：旧进程被 upgrade_init
+### 停掉后没有新进程接手，应用中心状态一直停在「未运行」，用户以为升级失败。
 
 LOG_FILE="${TRIM_PKGVAR}/info.log"
+PORT="${webscreen_port:-8079}"
 
 log_msg() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] $1" >> "${LOG_FILE}"
 }
 
+log_err() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR] $1" >> "${LOG_FILE}"
+    [ -n "${TRIM_TEMP_LOGFILE:-}" ] && echo "$1" >> "${TRIM_TEMP_LOGFILE}"
+}
+
 log_msg "开始执行应用升级回调 (upgrade_callback)..."
 
-# 升级只替换 app/（二进制与前端），数据目录不动：设备列表、名称与设置都保留
+# 升级只替换 app/（二进制与前端），数据目录不动：设备列表、名称、PIN 与设置都保留
 chmod +x "${TRIM_APPDEST}/bin/webscreen" 2>/dev/null || true
 chmod +x "${TRIM_APPDEST}/bin/adb" 2>/dev/null || true
-rm -f "${TRIM_APPDEST}/web.sock" "${TRIM_PKGVAR}/app.pid"
+chmod +x "${TRIM_APPDEST}/cmd/"* 2>/dev/null || true
+rm -f "${TRIM_PKGVAR}/app.pid"
 
-log_msg "应用升级回调执行完成（数据已保留）。"
+if [ ! -x "${TRIM_APPDEST}/cmd/main" ]; then
+    log_err "升级后找不到 ${TRIM_APPDEST}/cmd/main，无法启动服务。"
+    exit 1
+fi
+
+# 日志上限：升级时顺手把历史日志裁剪一次
+for f in "${TRIM_PKGVAR}/info.log" "${TRIM_PKGVAR}/webscreen.log"; do
+    [ -f "${f}" ] || continue
+    size=$(stat -c %s "${f}" 2>/dev/null || echo 0)
+    if [ "${size}" -gt 5242880 ] 2>/dev/null; then
+        tmp="${f}.rotating.$$"
+        tail -c 1048576 "${f}" | awk 'NR>1' > "${tmp}" 2>/dev/null && cat "${tmp}" > "${f}"
+        rm -f "${tmp}"
+    fi
+done
+
+log_msg "正在重新启动 webscreen (端口 ${PORT})..."
+if ! "${TRIM_APPDEST}/cmd/main" start; then
+    log_err "升级后 webscreen 启动失败（端口 ${PORT}，健康检查未通过）。请查看 ${TRIM_PKGVAR}/webscreen.log。"
+    exit 1
+fi
+
+VER=$(curl -fsS -m 3 "http://127.0.0.1:${PORT}/healthz" 2>/dev/null | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4)
+log_msg "应用升级回调执行完成（数据已保留，运行版本 ${VER:-unknown}）。"
 
 exit 0

@@ -38,7 +38,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = gitVersionCode()
-        versionName = "1.2.15"
+        versionName = "1.4.0"
     }
 
     signingConfigs {
@@ -96,4 +96,17 @@ android {
     androidResources {
         noCompress += "so"
     }
+
+    lint {
+        // The app is sideloaded (Root required): a lint error must never block
+        // `assembleDebug` on a developer machine with a partially populated SDK.
+        abortOnError = false
+    }
+}
+
+dependencies {
+    // Material Design 3 components + AppCompat. Deliberately NOT Compose: the
+    // app is a thin control panel and Compose would pull a large new toolchain
+    // (and risk) into the build.
+    implementation("com.google.android.material:material:1.12.0")
 }

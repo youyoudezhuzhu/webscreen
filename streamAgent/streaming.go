@@ -12,19 +12,25 @@ import (
 func (sa *Agent) ServeVideoStream() {
 	if sa.videoCh == nil {
 		log.Println("[Agent] Video channel is nil, skipping video streaming")
-		sa.controlCh <- sdriver.TextMsgEvent{Msg: "Video channel is nil, cannot stream video."}
+		sa.RecordError("video channel is nil")
+		sa.Notify("Video channel is nil, cannot stream video.")
 		return
 	}
 
 	// 如果没有 WebRTC 轨道，但有 WebSocket 回调，则走纯 WS 线路
 	if sa.videoTrack == nil {
 		if sa.OnVideoFrame != nil {
-			for vBox := range sa.videoCh {
-				sa.OnVideoFrame(vBox.Data)
+			for {
+				select {
+				case <-sa.done:
+					return
+				case vBox := <-sa.videoCh:
+					sa.noteVideoFrame(len(vBox.Data))
+					sa.OnVideoFrame(vBox.Data)
+				}
 			}
-		} else {
-			log.Println("[Agent] videoTrack and OnVideoFrame both nil, skipping video streaming")
 		}
+		log.Println("[Agent] videoTrack and OnVideoFrame both nil, skipping video streaming")
 		return
 	}
 
@@ -38,7 +44,8 @@ func (sa *Agent) ServeVideoStream() {
 		payloader = &codecs.H265Payloader{}
 	default:
 		log.Printf("Unsupported video codec: %s", codec)
-		sa.controlCh <- sdriver.TextMsgEvent{Msg: "The video codec is not H264 neither H265, cannot stream video."}
+		sa.RecordError("unsupported video codec %s", codec)
+		sa.Notify("The video codec is not H264 neither H265, cannot stream video.")
 		return
 	}
 	packetizer := rtp.NewPacketizer(
@@ -49,9 +56,16 @@ func (sa *Agent) ServeVideoStream() {
 		rtp.NewRandomSequencer(), // 随机序列号生成器
 		90000,                    // 视频的基准时钟频率 (WebRTC 规定视频固定为 90kHz)
 	)
-	// var lastPTS uint64 = 0
 	var exactRtpTimestamp uint32 = 0
-	for vBox := range sa.videoCh {
+	for {
+		var vBox sdriver.AVBox
+		select {
+		case <-sa.done:
+			log.Printf("[agent] video pipeline stopped for device %s", sa.config.DeviceID)
+			return
+		case vBox = <-sa.videoCh:
+		}
+
 		switch sa.useLocalTimestamp {
 		case true:
 			elapsedUs := time.Since(sa.startTime).Microseconds()
@@ -64,28 +78,39 @@ func (sa *Agent) ServeVideoStream() {
 		for _, p := range packets {
 			p.Timestamp = exactRtpTimestamp
 			if err := sa.videoTrack.WriteRTP(p); err != nil {
+				// A closed peer connection is an expected condition (browser
+				// refresh); it must not tear down the shared agent, which is
+				// serving every other subscriber of the same device.
+				sa.writeErrors.Add(1)
+				sa.RecordError("write video RTP: %v", err)
 				log.Printf("Failed to write video RTP packet: %v", err)
-				sa.controlCh <- sdriver.TextMsgEvent{Msg: "Failed to write video RTP packet."}
 				return
 			}
 		}
+		sa.noteVideoFrame(len(vBox.Data))
 	}
 }
 
 func (sa *Agent) ServeAudioStream() {
 	if sa.audioCh == nil {
-		sa.controlCh <- sdriver.TextMsgEvent{Msg: "Audio channel is nil, cannot stream audio."}
+		sa.RecordError("audio channel is nil")
+		sa.Notify("Audio channel is nil, cannot stream audio.")
 		return
 	}
 
 	if sa.audioTrack == nil {
 		if sa.OnAudioFrame != nil {
-			for aBox := range sa.audioCh {
-				sa.OnAudioFrame(aBox.Data)
+			for {
+				select {
+				case <-sa.done:
+					return
+				case aBox := <-sa.audioCh:
+					sa.noteAudioFrame()
+					sa.OnAudioFrame(aBox.Data)
+				}
 			}
-		} else {
-			log.Println("[Agent] audioTrack and OnAudioFrame both nil, skipping audio streaming")
 		}
+		log.Println("[Agent] audioTrack and OnAudioFrame both nil, skipping audio streaming")
 		return
 	}
 
@@ -94,7 +119,15 @@ func (sa *Agent) ServeAudioStream() {
 	var currentAudioRTP uint32 = 0
 	var isInit bool
 
-	for aBox := range sa.audioCh {
+	for {
+		var aBox sdriver.AVBox
+		select {
+		case <-sa.done:
+			log.Printf("[agent] audio pipeline stopped for device %s", sa.config.DeviceID)
+			return
+		case aBox = <-sa.audioCh:
+		}
+
 		// 计算从 Agent Start() 到现在，本地服务器流逝的真实时间
 		elapsedUs := time.Since(sa.startTime).Microseconds()
 
@@ -119,13 +152,30 @@ func (sa *Agent) ServeAudioStream() {
 		for _, p := range packets {
 			p.Timestamp = currentAudioRTP
 			if err := sa.audioTrack.WriteRTP(p); err != nil {
+				// Audio is an independent channel: a failure here must never
+				// stop video or control (requirement 4.5).
+				sa.writeErrors.Add(1)
+				sa.RecordError("write audio RTP: %v", err)
 				log.Printf("Failed to write audio RTP packet: %v", err)
-				sa.controlCh <- sdriver.TextMsgEvent{Msg: "Failed to write audio RTP packet."}
 				return
 			}
 		}
+		sa.noteAudioFrame()
 
 		// 严格递增 960 (20ms)
 		currentAudioRTP += 960
 	}
+}
+
+func (sa *Agent) noteVideoFrame(size int) {
+	sa.videoFrames.Add(1)
+	sa.videoBytes.Add(uint64(size))
+	n := time.Now().UnixNano()
+	sa.lastVideoNano.Store(n)
+	sa.firstFrameNano.CompareAndSwap(0, n)
+}
+
+func (sa *Agent) noteAudioFrame() {
+	sa.audioFrames.Add(1)
+	sa.lastAudioNano.Store(time.Now().UnixNano())
 }

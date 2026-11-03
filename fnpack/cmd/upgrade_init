@@ -1,5 +1,38 @@
 #!/bin/bash
+### 升级前：必须先停服务。
+###
+### 不停服务时，旧进程继续占用端口，新进程 bind 失败（或旧进程一直服务旧二进制），
+### 用户看到的是「升级了但功能没变」——这是最难排查的隐形故障之一。
+### 停服务 + 按端口兜底 + 删 PID，三件事缺一不可。
 
-### This script is called before the user upgrades the application.
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] $1" >> "${LOG_FILE}"
+}
+
+PORT="${webscreen_port:-8079}"
+
+log_msg "升级前停止 webscreen (端口 ${PORT})..."
+"${TRIM_APPDEST}/cmd/main" stop >/dev/null 2>&1 || true
+
+# 兜底：按端口找残留实例（PID 文件可能已丢失）
+if command -v ss >/dev/null 2>&1; then
+    PIDS=$(ss -ltnp 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)
+    if [ -n "${PIDS}" ]; then
+        log_msg "端口 ${PORT} 仍被占用，强制清理: $(printf '%s' "${PIDS}" | tr '\n' ' ')"
+        for p in ${PIDS}; do
+            kill -TERM "${p}" 2>/dev/null || true
+        done
+        sleep 1
+        for p in ${PIDS}; do
+            kill -KILL "${p}" 2>/dev/null || true
+        done
+    fi
+fi
+pkill -f "[c]om.genymobile.scrcpy.Server" 2>/dev/null || true
+
+rm -f "${TRIM_PKGVAR}/app.pid"
+log_msg "升级前停止完成。"
 
 exit 0

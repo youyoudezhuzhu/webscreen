@@ -16,7 +16,10 @@ endif
 
 # --- Android 特殊处理 ---
 # 解决 Go 1.23+ 在 Android/Termux 编译时对 linkname 检查过严的问题
-LDFLAGS := -s -w
+# 版本号来自 fnpack/manifest（唯一来源），供 /healthz 与诊断页显示。
+APP_VERSION := $(shell sed -n 's/^version[[:space:]]*=[[:space:]]*//p' fnpack/manifest | head -1)
+
+LDFLAGS := -s -w -X webscreen/webservice.AppVersion=$(APP_VERSION)
 ifeq ($(GOOS),android)
 	LDFLAGS += -checklinkname=0
 endif

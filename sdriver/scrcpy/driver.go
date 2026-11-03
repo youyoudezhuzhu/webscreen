@@ -3,7 +3,9 @@ package scrcpy
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
@@ -55,6 +57,9 @@ type ScrcpyDriver struct {
 	// dead becomes true as soon as the scrcpy session is gone, so that a new
 	// session rebuilds the pipeline instead of reusing a dead one.
 	dead atomic.Bool
+	// audioDead tracks the audio channel only. Audio is independent: losing it
+	// must not stop video or control (requirement 4.5).
+	audioDead atomic.Bool
 
 	cacheMutex         sync.RWMutex
 	LastVPS            []byte
@@ -76,8 +81,10 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 		videoBuffer: comm.NewLinearBuffer(0),
 		audioBuffer: comm.NewLinearBuffer(4 * 1024 * 1024), // 4MB 音频缓冲区
 
-		// scid: GenerateSCID(),
-		scid: "00000000",
+		// A fixed SCID made every session compete for the same abstract socket
+		// name (and, in adb mode, the same reverse tunnel), so a second device -
+		// or a reconnect before the previous server exited - could not stream.
+		scid: newSCID(),
 
 		capabilities: sdriver.DriverCaps{
 			IsAndroid: true,
@@ -110,7 +117,17 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 		return nil, err
 	}
 
+	// The host listener port must be unique per session: it used to be the
+	// constant 27183, so the second concurrently streamed device failed with
+	// "bind: address already in use".
 	localPort := SCRCPY_PROXY_PORT_DEFAULT
+	if !da.localMode {
+		if p, perr := allocateLocalPort(); perr == nil {
+			localPort = p
+		} else {
+			log.Printf("[scrcpy] cannot allocate a local port, falling back to %s: %v", SCRCPY_PROXY_PORT_DEFAULT, perr)
+		}
+	}
 	scrcpyServerPath := SCRCPY_SERVER_ANDROID_DST
 
 	if da.localMode {
@@ -496,6 +513,50 @@ func (da *ScrcpyDriver) markDead(reason string) {
 		default:
 		}
 	}
+}
+
+// markAudioDead flags only the audio pipeline as broken.
+//
+// The previous code called markDead() on an audio EOF, which killed the whole
+// session (video froze too) for an audio-only problem.
+func (da *ScrcpyDriver) markAudioDead(reason string) {
+	if da.audioDead.CompareAndSwap(false, true) {
+		log.Printf("[scrcpy] audio stream is dead: %s", reason)
+		if da.audioConn != nil {
+			_ = da.audioConn.Close()
+		}
+		select {
+		case da.ControlChan <- sdriver.TextMsgEvent{Msg: "[scrcpy] 音频已中断（视频与控制不受影响）"}:
+		default:
+		}
+	}
+}
+
+// AudioAlive reports whether the audio channel is still usable.
+func (da *ScrcpyDriver) AudioAlive() bool {
+	return !da.audioDead.Load()
+}
+
+// newSCID returns an 8 character hexadecimal scrcpy session id.
+func newSCID() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		// Extremely unlikely; still avoid a constant so sessions cannot collide.
+		return hex.EncodeToString([]byte{byte(time.Now().UnixNano()), 0x5c, 0x1d, 0x01})
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// allocateLocalPort reserves a free loopback TCP port for the scrcpy reverse
+// tunnel and returns it as a string (the adb API takes a string).
+func allocateLocalPort() (string, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	return strconv.Itoa(port), nil
 }
 
 func (da *ScrcpyDriver) ShowDeviceInfo() {

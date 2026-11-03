@@ -219,8 +219,11 @@ func (da *ScrcpyDriver) startLocalScrcpyServer(options map[string]string) error 
 // stopLocalServer stops the locally started scrcpy server.
 func (da *ScrcpyDriver) stopLocalServer() {
 	if da.localServerCmd != nil && da.localServerCmd.Process != nil {
-		if err := da.localServerCmd.Process.Kill(); err != nil {
-			log.Printf("[scrcpy] kill scrcpy server failed: %v", err)
+		pid := da.localServerCmd.Process.Pid
+		if !killServerTree(pid) {
+			if err := da.localServerCmd.Process.Kill(); err != nil {
+				log.Printf("[scrcpy] kill scrcpy server failed: %v", err)
+			}
 		}
 	}
 	// Deliberately no blanket `pkill -f com.genymobile.scrcpy.Server` here: the

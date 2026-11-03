@@ -1,6 +1,7 @@
 package android
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -60,6 +61,9 @@ type ManagedDevice struct {
 	RawState   string `json:"raw_state"`
 	Streaming  bool   `json:"streaming"`
 	LastSeen   string `json:"last_seen"`
+	// UserDisconnected is set when the operator explicitly disconnects a
+	// device, so the automatic Wi-Fi reconnect does not fight that decision.
+	UserDisconnected bool `json:"user_disconnected,omitempty"`
 }
 
 // DisplayName 返回界面应显示的名称。
@@ -100,11 +104,19 @@ type Manager struct {
 	// 无线的期望目标：例如 USB 优先的那台设备被拔掉后，用它恢复无线连接
 	wifiTargets map[string]string // hardwareID -> ip:port
 	lastResult  map[string]string // serial -> 上次 adb 状态，用于 diff 出事件
+	// caches are guarded by cacheMu (not mu): they are filled by adb lookups
+	// that must never run while the registry lock is held, otherwise one slow
+	// or hung device blocks the whole device-management UI.
+	cacheMu     sync.Mutex
 	hwCache     map[string]string // serial -> 硬件序列号
 	nameCache   map[string]string // serial -> 自动名称
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
+
+	// automatic Wi-Fi reconnect bookkeeping (serial -> last attempt)
+	reconnectMu   sync.Mutex
+	lastReconnect map[string]time.Time
 }
 
 var (
@@ -128,7 +140,8 @@ func newManager() *Manager {
 		lastResult:  make(map[string]string),
 		hwCache:     make(map[string]string),
 		nameCache:   make(map[string]string),
-		stopCh:      make(chan struct{}),
+		stopCh:        make(chan struct{}),
+		lastReconnect: make(map[string]time.Time),
 	}
 	m.load()
 	return m
@@ -200,6 +213,69 @@ func (m *Manager) Start() {
 			}
 		}
 	}()
+	go m.autoReconnectLoop()
+}
+
+// autoReconnectLoop periodically retries the Wi-Fi devices that dropped off.
+//
+// "设备热插拔及自动重连" is a documented feature of this fork, but it only
+// worked manually from the UI: once a Wi-Fi device dropped (screen off, router
+// rekey, DHCP), it stayed offline until the user pressed reconnect.
+func (m *Manager) autoReconnectLoop() {
+	const interval = 20 * time.Second
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stopCh:
+			return
+		case <-ticker.C:
+			m.autoReconnectOnce()
+		}
+	}
+}
+
+func (m *Manager) autoReconnectOnce() {
+	type candidate struct {
+		serial string
+		addr   string
+	}
+	m.mu.RLock()
+	var candidates []candidate
+	for serial, dev := range m.devices {
+		if dev.UserDisconnected {
+			continue
+		}
+		if dev.WiFiAddr == "" {
+			continue
+		}
+		if dev.Status != StatusDisconnected && dev.Status != StatusOffline {
+			continue
+		}
+		candidates = append(candidates, candidate{serial: serial, addr: dev.WiFiAddr})
+	}
+	m.mu.RUnlock()
+
+	now := time.Now()
+	for _, c := range candidates {
+		m.reconnectMu.Lock()
+		last := m.lastReconnect[c.serial]
+		if !last.IsZero() && now.Sub(last) < 45*time.Second {
+			m.reconnectMu.Unlock()
+			continue
+		}
+		m.lastReconnect[c.serial] = now
+		m.reconnectMu.Unlock()
+
+		// adb connect has its own timeout (runADB), so one dead address cannot
+		// stall the loop.
+		if _, err := runADB("connect", c.addr); err != nil {
+			continue
+		}
+		m.mu.Lock()
+		m.addEventLocked("info", fmt.Sprintf("自动重连无线设备：%s", c.addr))
+		m.mu.Unlock()
+	}
 }
 
 // Stop 停止轮询（进程退出时调用）。
@@ -254,14 +330,24 @@ func ParseDevicesOutput(out string) []ADBDevice {
 	return devices
 }
 
+// adbCommandTimeout bounds every adb invocation. Without it, a device stuck in
+// "offline" made `adb shell getprop` block forever and the whole device manager
+// (which used to call it while holding its lock) stopped responding.
+const adbCommandTimeout = 15 * time.Second
+
 func runADB(args ...string) (string, error) {
 	adbPath, err := utils.GetADBPath()
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.Command(adbPath, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), adbCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, adbPath, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return string(out), fmt.Errorf("adb %s: timed out after %s", strings.Join(args, " "), adbCommandTimeout)
+		}
 		return string(out), fmt.Errorf("adb %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
@@ -284,6 +370,13 @@ func (m *Manager) poll() {
 		}
 		m.mu.Unlock()
 		return
+	}
+
+	// Warm the hardware-id / auto-name caches BEFORE taking the registry lock:
+	// those lookups shell out to adb and used to block every device-management
+	// request while a single device was slow to answer.
+	for _, d := range found {
+		m.prefetchDeviceInfo(d)
 	}
 
 	m.mu.Lock()
@@ -397,13 +490,19 @@ func (m *Manager) updateDevice(d ADBDevice, fallback *ADBDevice) {
 		dev.WiFiAddr = fallback.Address
 	}
 	dev.LastSeen = time.Now().Format("2006-01-02 15:04:05")
-	if dev.AutoName == "" && m.nameCache[d.Serial] != "" {
-		dev.AutoName = m.nameCache[d.Serial]
+	if dev.AutoName == "" {
+		m.cacheMu.Lock()
+		cachedName := m.nameCache[d.Serial]
+		m.cacheMu.Unlock()
+		if cachedName != "" {
+			dev.AutoName = cachedName
+		}
 	}
 
 	switch d.State {
 	case "device":
 		dev.Status = StatusOnline
+		dev.UserDisconnected = false
 		if prev != "" && prev != StatusOnline {
 			m.addEventLocked("info", fmt.Sprintf("ADB 设备已连接：%s（%s）", dev.DisplayName(), d.Transport))
 		}
@@ -427,9 +526,13 @@ func (m *Manager) updateDevice(d ADBDevice, fallback *ADBDevice) {
 // hardwareID 取设备硬件序列号，用于把 USB 与 Wi-Fi 条目归并成同一台设备。
 // 取不到时退回 adb serial 本身。
 func (m *Manager) hardwareID(serial string) string {
+	m.cacheMu.Lock()
 	if hw, ok := m.hwCache[serial]; ok {
+		m.cacheMu.Unlock()
 		return hw
 	}
+	m.cacheMu.Unlock()
+
 	out, err := runADBTarget(serial, "shell", "getprop", "ro.serialno")
 	hw := serial
 	if err == nil {
@@ -437,8 +540,38 @@ func (m *Manager) hardwareID(serial string) string {
 			hw = v
 		}
 	}
+	m.cacheMu.Lock()
 	m.hwCache[serial] = hw
+	m.cacheMu.Unlock()
 	return hw
+}
+
+// prefetchDeviceInfo warms the hardware-id and auto-name caches for a device.
+// It must be called WITHOUT holding m.mu.
+func (m *Manager) prefetchDeviceInfo(d ADBDevice) {
+	if d.State != "device" {
+		return
+	}
+	_ = m.hardwareID(d.Serial)
+
+	m.cacheMu.Lock()
+	_, cached := m.nameCache[d.Serial]
+	m.cacheMu.Unlock()
+	if cached {
+		return
+	}
+	manufacturer, _ := runADBTarget(d.Serial, "shell", "getprop", "ro.product.manufacturer")
+	model, _ := runADBTarget(d.Serial, "shell", "getprop", "ro.product.model")
+	name := strings.TrimSpace(strings.TrimSpace(manufacturer) + " " + strings.TrimSpace(model))
+	if name == "" && d.Model != "" {
+		name = d.Model
+	}
+	if name == "" {
+		return
+	}
+	m.cacheMu.Lock()
+	m.nameCache[d.Serial] = name
+	m.cacheMu.Unlock()
 }
 
 // resolveAutoNameLocked 用厂商 + 型号生成自动名称（需求第 20 节），每个 serial 只查一次。
@@ -447,7 +580,10 @@ func (m *Manager) resolveAutoNameLocked(serial string, d ADBDevice) {
 	if dev == nil || dev.AutoName != "" {
 		return
 	}
-	if cached, ok := m.nameCache[serial]; ok && cached != "" {
+	m.cacheMu.Lock()
+	cached, ok := m.nameCache[serial]
+	m.cacheMu.Unlock()
+	if ok && cached != "" {
 		dev.AutoName = cached
 		return
 	}
@@ -460,7 +596,9 @@ func (m *Manager) resolveAutoNameLocked(serial string, d ADBDevice) {
 	if name == "" {
 		return
 	}
+	m.cacheMu.Lock()
 	m.nameCache[serial] = name
+	m.cacheMu.Unlock()
 	dev.AutoName = name
 	m.save()
 }
@@ -588,6 +726,7 @@ func (m *Manager) Disconnect(serial string) error {
 	}
 	_, err := runADB("disconnect", addr)
 	m.mu.Lock()
+	dev.UserDisconnected = true
 	if err == nil {
 		m.addEventLocked("info", fmt.Sprintf("已断开无线设备：%s", addr))
 	}
@@ -622,6 +761,7 @@ func (m *Manager) Reconnect(serial string) error {
 	}
 	_, err := runADB("connect", addr)
 	m.mu.Lock()
+	dev.UserDisconnected = false
 	if err == nil {
 		m.addEventLocked("info", fmt.Sprintf("正在重连无线设备：%s", addr))
 	} else {

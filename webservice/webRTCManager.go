@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	sagent "webscreen/streamAgent"
 
@@ -34,6 +35,7 @@ const (
 	MAX_CLIENTS_PER_DEVICE = 4
 )
 
+// Subscriber is one browser's WebRTC session on a device.
 type Subscriber struct {
 	PeerConnection       *webrtc.PeerConnection
 	dataChannelUnordered *webrtc.DataChannel
@@ -44,6 +46,34 @@ type Subscriber struct {
 
 	// Callback for incoming messages
 	onMessageCallback func([]byte) error
+
+	// Bookkeeping for the diagnostics page. The browser's own getStats()
+	// numbers are pushed back over /api/session/stats and merged here, so the
+	// operator can tell a network problem from a device/encoder problem.
+	CreatedAt       time.Time
+	connState       atomic.Value // string
+	iceState        atomic.Value // string
+	statsMu         sync.RWMutex
+	clientStats     ClientStats
+	closedOne       sync.Once
+	keyframeRequest atomic.Uint64
+}
+
+// ClientStats is the subset of RTCPeerConnection.getStats() the browser
+// reports back to the server.
+type ClientStats struct {
+	RTTMs             float64   `json:"rtt_ms"`
+	JitterMs          float64   `json:"jitter_ms"`
+	PacketLossPercent float64   `json:"packet_loss_percent"`
+	FPS               float64   `json:"fps"`
+	BitrateKbps       float64   `json:"bitrate_kbps"`
+	VideoWidth        int       `json:"video_width"`
+	VideoHeight       int       `json:"video_height"`
+	FramesDecoded     uint64    `json:"frames_decoded"`
+	FramesDropped     uint64    `json:"frames_dropped"`
+	FreezeCount       uint64    `json:"freeze_count"`
+	AudioBitrateKbps  float64   `json:"audio_bitrate_kbps"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 type DeviceBroadcaster struct {
@@ -58,7 +88,25 @@ type DeviceBroadcaster struct {
 	CodecKey    string
 	Subscribers map[uint32]*Subscriber
 	Lock        sync.RWMutex
+
+	// CreateMu serialises agent creation/rebuild for this device without
+	// holding the manager-wide lock (building a scrcpy session takes seconds
+	// and must not block every other device).
+	CreateMu sync.Mutex
+	// Last known agent configuration and negotiated codec, kept so a broken
+	// pipeline can be rebuilt without a browser round-trip.
+	AgentConfigValue sagent.AgentConfig
+	LastCodecParams  webrtc.RTPCodecParameters
+	HasCodecParams   bool
+	DeviceID         string
+	DeviceType       string
+
+	// RebuildCount counts automatic pipeline recoveries (shown in diagnostics).
+	RebuildCount  int
+	LastRebuildAt time.Time
+	LastRebuildReason string
 }
+
 
 // agentConfigKey builds a comparable key of everything that shapes the driver,
 // so that a changed setting rebuilds the pipeline (SDP is per connection and
@@ -161,6 +209,15 @@ func (manager *WebRTCManager) NewSubscriber(deviceIdentifier string, clientSDP s
 		log.Println("Create PeerConnection failed:", err)
 		return "", 0, err
 	}
+	// Every early return below must release the PeerConnection: a failed
+	// negotiation (unsupported codec, bad SDP) used to leak a UDP port pair and
+	// its goroutines for the lifetime of the process.
+	negotiated := false
+	defer func() {
+		if !negotiated {
+			_ = peerConnection.Close()
+		}
+	}()
 
 	// 1. Get or Create Broadcaster (and its tracks)
 	//
@@ -188,9 +245,13 @@ func (manager *WebRTCManager) NewSubscriber(deviceIdentifier string, clientSDP s
 		if broadcaster == nil {
 			broadcaster = &DeviceBroadcaster{
 				Subscribers: make(map[uint32]*Subscriber),
+				DeviceID:    AgentConfig.DeviceID,
+				DeviceType:  AgentConfig.DeviceType,
 			}
 			manager.broadcasters[deviceIdentifier] = broadcaster
 		}
+		broadcaster.DeviceID = AgentConfig.DeviceID
+		broadcaster.DeviceType = AgentConfig.DeviceType
 		broadcaster.VideoTrack = videoTrack
 		broadcaster.AudioTrack = audioTrack
 		broadcaster.CodecKey = codecKey
@@ -198,6 +259,11 @@ func (manager *WebRTCManager) NewSubscriber(deviceIdentifier string, clientSDP s
 	manager.Unlock()
 
 	// 2. Add SHARED tracks to PeerConnection
+	// AddTrack(nil) panics inside Pion; a partial track-creation failure must be
+	// a clean error instead of a process-wide crash.
+	if broadcaster.VideoTrack == nil || broadcaster.AudioTrack == nil {
+		return "", 0, fmt.Errorf("media tracks are not available")
+	}
 	rtpSenderVideo, err := peerConnection.AddTrack(broadcaster.VideoTrack)
 	if err != nil {
 		log.Printf("Failed to add video track: %v", err)
@@ -235,25 +301,36 @@ func (manager *WebRTCManager) NewSubscriber(deviceIdentifier string, clientSDP s
 	finalSDP := peerConnection.LocalDescription().SDP
 
 	manager.Lock()
-	receiptNo := manager.currentReceiptNumber[deviceIdentifier]
 	broadcaster.Lock.Lock()
-	if broadcaster.Subscribers[receiptNo] != nil {
-		log.Printf("Warning: Overwriting existing subscriber for device %s, receiptNo %d", deviceIdentifier, receiptNo)
-		broadcaster.Subscribers[receiptNo].PeerConnection.Close()
+	// Enforce the per-device viewer cap explicitly. The old modulo counter
+	// silently overwrote subscriber N-4, so with 5 browsers two of them were
+	// sharing (and killing) the same session.
+	if len(broadcaster.Subscribers) >= MAX_CLIENTS_PER_DEVICE {
+		broadcaster.Lock.Unlock()
+		manager.Unlock()
+		log.Printf("Refusing subscriber for device %s: already %d concurrent viewers", deviceIdentifier, MAX_CLIENTS_PER_DEVICE)
+		return "", 0, fmt.Errorf("too many concurrent viewers for this device (max %d)", MAX_CLIENTS_PER_DEVICE)
 	}
+	receiptNo := manager.currentReceiptNumber[deviceIdentifier]
+	for broadcaster.Subscribers[receiptNo] != nil {
+		receiptNo++
+	}
+	manager.currentReceiptNumber[deviceIdentifier] = receiptNo + 1
 	sub := &Subscriber{
 		PeerConnection: peerConnection,
 		rtpSenderVideo: rtpSenderVideo,
 		rtpSenderAudio: rtpSenderAudio,
+		CreatedAt:      time.Now(),
 	}
+	sub.connState.Store(webrtc.PeerConnectionStateNew.String())
+	sub.iceState.Store(webrtc.ICEConnectionStateNew.String())
 	broadcaster.Subscribers[receiptNo] = sub
 	broadcaster.Lock.Unlock()
-
-	manager.currentReceiptNumber[deviceIdentifier] = (manager.currentReceiptNumber[deviceIdentifier] + 1) % MAX_CLIENTS_PER_DEVICE
 	manager.Unlock()
 
 	sub.setDataChannel()
 
+	negotiated = true
 	return finalSDP, receiptNo, nil
 }
 
@@ -263,11 +340,8 @@ func (manager *WebRTCManager) Start(deviceIdentifier string, receiptNo uint32, a
 		log.Printf("Failed to ensure agent for device %s: %v", deviceIdentifier, err)
 		return fmt.Errorf("failed to ensure agent: %v", err)
 	}
-	manager.RLock()
-	broadcaster, exists := manager.broadcasters[deviceIdentifier]
-	manager.RUnlock()
-
-	if !exists {
+	broadcaster := manager.broadcasterFor(deviceIdentifier)
+	if broadcaster == nil {
 		return fmt.Errorf("broadcaster not found")
 	}
 
@@ -279,15 +353,28 @@ func (manager *WebRTCManager) Start(deviceIdentifier string, receiptNo uint32, a
 	if sub == nil {
 		return fmt.Errorf("subscriber not found")
 	}
+	if agent == nil {
+		return fmt.Errorf("agent not available")
+	}
 
-	// PLI handling
-	go ListenRTPVideo(sub.rtpSenderVideo, agent)
-	go ListenRTPAudio(sub.rtpSenderAudio, agent)
+	// PLI handling. The listener resolves the *current* agent on every request
+	// so a rebuilt pipeline still receives key-frame requests.
+	go ListenRTPVideo(sub.rtpSenderVideo, broadcaster)
+	go ListenRTPAudio(sub.rtpSenderAudio)
 
-	manager.setCleanup(sub.PeerConnection, deviceIdentifier, receiptNo)
+	manager.setCleanup(sub, deviceIdentifier, receiptNo)
 
-	// Data Channel
-	sub.setDataChannelCallback(agent.HandleEvent)
+	// Data Channel.
+	// Bind to the broadcaster rather than to this agent instance: after a
+	// pipeline rebuild the old agent is closed, and a callback captured on it
+	// would silently drop every touch/key event for the rest of the session.
+	sub.setDataChannelCallback(func(raw []byte) error {
+		current := broadcaster.currentAgent()
+		if current == nil {
+			return fmt.Errorf("no active agent for device %s", deviceIdentifier)
+		}
+		return current.HandleEvent(raw)
+	})
 
 	// No need to startPushAVSample / startPushEvent loops anymore
 	// The tracks are shared and filled by the Agent loop started in ensureAgent
@@ -295,94 +382,125 @@ func (manager *WebRTCManager) Start(deviceIdentifier string, receiptNo uint32, a
 	return nil
 }
 
+// broadcasterFor returns the broadcaster of a device, or nil.
+func (manager *WebRTCManager) broadcasterFor(deviceIdentifier string) *DeviceBroadcaster {
+	manager.RLock()
+	defer manager.RUnlock()
+	return manager.broadcasters[deviceIdentifier]
+}
+
+// currentAgent returns the agent of a broadcaster (may be nil).
+func (b *DeviceBroadcaster) currentAgent() *sagent.Agent {
+	b.Lock.RLock()
+	defer b.Lock.RUnlock()
+	return b.Agent
+}
+
+// startAgentPipeline launches the media goroutines for an agent and forwards
+// its feedback events (clipboard, toasts) to every subscriber.
+func (manager *WebRTCManager) startAgentPipeline(b *DeviceBroadcaster, agent *sagent.Agent) {
+	go agent.Start()
+	go func() {
+		for event := range agent.FeedbackEvents() {
+			b.Lock.RLock()
+			for _, sub := range b.Subscribers {
+				if dc := sub.dataChannelUnordered; dc != nil {
+					// A failed send means this browser went away; the
+					// connection-state callback cleans the subscriber up.
+					_ = dc.Send(event)
+				}
+			}
+			b.Lock.RUnlock()
+		}
+	}()
+}
+
+// ensureAgent makes sure a live pipeline exists for the device.
+//
+// Agent creation is serialised per device with CreateMu instead of the
+// manager-wide lock: a scrcpy session takes seconds to build and used to block
+// every other device for that time.
 func (manager *WebRTCManager) ensureAgent(deviceIdentifier string, receiptNo uint32, agentConfig sagent.AgentConfig) error {
-	manager.Lock()
-	broadcaster, exists := manager.broadcasters[deviceIdentifier]
-	if !exists {
-		manager.Unlock()
+	b := manager.broadcasterFor(deviceIdentifier)
+	if b == nil {
 		return fmt.Errorf("broadcaster should exist at this point")
 	}
-
 	configKey := agentConfigKey(agentConfig)
-	if broadcaster.Agent != nil && (!broadcaster.Agent.Alive() || broadcaster.AgentConfigKey != configKey) {
-		// The previous scrcpy session is gone (or the settings changed): throw it
-		// away. Without this, every new session keeps talking to a dead pipeline
-		// (broken pipe) and nothing streams again until the server is restarted.
-		log.Printf("[webrtc] rebuilding agent for device %s (alive=%v configChanged=%v)",
-			deviceIdentifier, broadcaster.Agent.Alive(), broadcaster.AgentConfigKey != configKey)
-		broadcaster.Agent.Close()
-		broadcaster.Agent = nil
-	}
 
-	if broadcaster.Agent == nil {
-		agent := sagent.New(agentConfig, broadcaster.VideoTrack, broadcaster.AudioTrack)
+	b.CreateMu.Lock()
+	defer b.CreateMu.Unlock()
 
-		broadcaster.Lock.RLock()
-		sub := broadcaster.Subscribers[receiptNo]
-		// In case subscriber disconnected while waiting for lock?
-		if sub == nil {
-			broadcaster.Lock.RUnlock()
-			manager.Unlock()
-			return fmt.Errorf("subscriber disconnected before agent init")
-		}
-		pc := sub.PeerConnection
-		broadcaster.Lock.RUnlock()
-
-		manager.Unlock()
-
-		finalCodec, err := WaitAndGetFinalCodecParams(pc)
-		if err != nil {
-			log.Printf("Failed to get final codec parameters for device %s: %v", deviceIdentifier, err)
-			return err
-		}
-
-		// Re-lock to set Agent
-		manager.Lock()
-		// Double check if agent was created by another thread
-		if broadcaster.Agent != nil {
-			manager.Unlock()
+	if existing := b.currentAgent(); existing != nil {
+		b.Lock.RLock()
+		oldKey := b.AgentConfigKey
+		b.Lock.RUnlock()
+		if existing.Alive() && oldKey == configKey {
 			return nil
 		}
-
-		broadcaster.Agent = agent
-		broadcaster.AgentConfigKey = configKey
-		err = agent.InitDriver(finalCodec)
-		if err != nil {
-			log.Printf("Failed to initialize agent for device %s: %v", deviceIdentifier, err)
-			manager.Unlock()
-			return err
+		// The previous scrcpy session is gone (or the settings changed): throw
+		// it away. Without this, every new session keeps talking to a dead
+		// pipeline (broken pipe) and nothing streams again until restart.
+		log.Printf("[webrtc] dropping old agent for device %s (alive=%v configChanged=%v)",
+			deviceIdentifier, existing.Alive(), oldKey != configKey)
+		b.Lock.Lock()
+		if b.Agent == existing {
+			b.Agent = nil
 		}
-		go agent.Start()
-
-		// Event Loop (Agent -> Browser)
-		go func() {
-			for event := range agent.FeedbackEvents() {
-				broadcaster.Lock.RLock()
-				for _, sub := range broadcaster.Subscribers {
-					if sub.dataChannelUnordered != nil {
-						// Send directly
-						sub.dataChannelUnordered.Send(event)
-					}
-				}
-				broadcaster.Lock.RUnlock()
-			}
-		}()
-
-		broadcaster.Agent = agent
+		b.Lock.Unlock()
+		existing.Close()
 	}
-	manager.Unlock()
 
+	b.Lock.RLock()
+	sub := b.Subscribers[receiptNo]
+	b.Lock.RUnlock()
+	if sub == nil {
+		return fmt.Errorf("subscriber disconnected before agent init")
+	}
+
+	finalCodec, err := WaitAndGetFinalCodecParams(sub.PeerConnection)
+	if err != nil {
+		log.Printf("Failed to get final codec parameters for device %s: %v", deviceIdentifier, err)
+		return err
+	}
+
+	agent := sagent.New(agentConfig, b.VideoTrack, b.AudioTrack)
+	if err := agent.InitDriver(finalCodec); err != nil {
+		log.Printf("Failed to initialize agent for device %s: %v", deviceIdentifier, err)
+		// Nothing was started, but Close() releases the driver if one was
+		// created before the failure, and is idempotent.
+		agent.Close()
+		return err
+	}
+
+	b.Lock.Lock()
+	if b.Agent != nil {
+		// Another request created one while we were negotiating.
+		b.Lock.Unlock()
+		agent.Close()
+		return nil
+	}
+	b.Agent = agent
+	b.AgentConfigKey = configKey
+	b.AgentConfigValue = agentConfig
+	b.LastCodecParams = finalCodec
+	b.HasCodecParams = true
+	b.Lock.Unlock()
+
+	manager.startAgentPipeline(b, agent)
 	return nil
 }
 
+// GetAgent returns the live agent of a device, if any.
 func (manager *WebRTCManager) GetAgent(deviceIdentifier string) (*sagent.Agent, bool) {
-	manager.RLock()
-	defer manager.RUnlock()
-	b, exists := manager.broadcasters[deviceIdentifier]
-	if !exists || b.Agent == nil {
+	b := manager.broadcasterFor(deviceIdentifier)
+	if b == nil {
 		return nil, false
 	}
-	return b.Agent, true
+	agent := b.currentAgent()
+	if agent == nil {
+		return nil, false
+	}
+	return agent, true
 }
 
 func (manager *WebRTCManager) GetSubscriber(deviceIdentifier string, receiptNo uint32) (*Subscriber, bool) {
@@ -694,39 +812,125 @@ func (sub *Subscriber) setDataChannelCallback(callback func([]byte) error) {
 	// No further action needed here unless we want to support changing callbacks on existing open channels that somehow missed the initial setup (which shouldn't happen).
 }
 
-func (manager *WebRTCManager) setCleanup(pc *webrtc.PeerConnection, deviceIdentifier string, receiptNo uint32) {
+func (manager *WebRTCManager) setCleanup(target *Subscriber, deviceIdentifier string, receiptNo uint32) {
+	pc := target.PeerConnection
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		log.Printf("PeerConnection state changed: %s\n", state.String())
-		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
-			log.Printf("PeerConnection is in state %s, cleaning up resources\n", state.String())
-			pc.Close()
-			manager.Lock()
-			broadcaster, exists := manager.broadcasters[deviceIdentifier]
-			if exists {
-				broadcaster.Lock.Lock()
-				delete(broadcaster.Subscribers, receiptNo)
-				subCount := len(broadcaster.Subscribers)
-				broadcaster.Lock.Unlock()
-
-				if subCount == 0 {
-					log.Printf("No more subscribers for device %s, closing agent", deviceIdentifier)
-					if broadcaster.Agent != nil {
-						broadcaster.Agent.Close()
-					}
-					delete(manager.broadcasters, deviceIdentifier)
-					delete(manager.currentReceiptNumber, deviceIdentifier)
-				}
+		if b := manager.broadcasterFor(deviceIdentifier); b != nil {
+			b.Lock.RLock()
+			if sub := b.Subscribers[receiptNo]; sub != nil {
+				sub.connState.Store(state.String())
 			}
-			manager.Unlock()
+			b.Lock.RUnlock()
+		}
+		switch state {
+		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+			log.Printf("PeerConnection is in state %s, cleaning up resources\n", state.String())
+			_ = pc.Close()
+			manager.RemoveSubscriber(deviceIdentifier, receiptNo, target, "peer connection "+state.String())
+		}
+	})
+	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		if b := manager.broadcasterFor(deviceIdentifier); b != nil {
+			b.Lock.RLock()
+			if sub := b.Subscribers[receiptNo]; sub != nil {
+				sub.iceState.Store(state.String())
+			}
+			b.Lock.RUnlock()
 		}
 	})
 }
 
-func ListenRTPVideo(rtpSender *webrtc.RTPSender, agent *sagent.Agent) {
+// RemoveSubscriber tears down one browser session. It is idempotent and is
+// called both by the connection-state callback and by the signalling handler
+// (a browser refresh closes the WebSocket long before ICE notices).
+//
+// expected identifies the exact Subscriber that is going away. It matters: a
+// broadcaster can be deleted and recreated (receipt numbers restart at 0), and
+// Pion runs connection-state callbacks asynchronously, so an old session's
+// "closed" callback must not delete the new session that reused its receipt.
+// Pass nil to remove whatever currently occupies the receipt.
+//
+// When the last subscriber of a device is gone the agent is stopped as well:
+// keeping scrcpy running with nobody watching burned CPU and kept the device's
+// encoder busy after every "refresh and walk away".
+func (manager *WebRTCManager) RemoveSubscriber(deviceIdentifier string, receiptNo uint32, expected *Subscriber, reason string) {
+	manager.Lock()
+	b, exists := manager.broadcasters[deviceIdentifier]
+	if !exists {
+		manager.Unlock()
+		return
+	}
+	b.Lock.Lock()
+	sub, ok := b.Subscribers[receiptNo]
+	if !ok {
+		b.Lock.Unlock()
+		manager.Unlock()
+		return
+	}
+	if expected != nil && sub != expected {
+		// A newer session took this receipt; leave it alone.
+		b.Lock.Unlock()
+		manager.Unlock()
+		return
+	}
+	delete(b.Subscribers, receiptNo)
+	remaining := len(b.Subscribers)
+	b.Lock.Unlock()
+
+	if remaining > 0 {
+		manager.Unlock()
+		// The peer connection belongs to this subscriber alone: close it even
+		// when other viewers remain, otherwise a browser refresh leaked a
+		// peer connection (and its UDP ports) until ICE eventually failed.
+		if sub != nil && sub.PeerConnection != nil {
+			_ = sub.PeerConnection.Close()
+		}
+		log.Printf("[webrtc] removed subscriber %d of device %s (%s), %d remaining", receiptNo, deviceIdentifier, reason, remaining)
+		return
+	}
+
+	// Last viewer went away: stop the pipeline and forget the broadcaster so a
+	// later connection starts from a clean state (no stale track, no dead
+	// agent, no leaked receipt counter).
+	b.Lock.Lock()
+	agent := b.Agent
+	b.Agent = nil
+	b.Lock.Unlock()
+	delete(manager.broadcasters, deviceIdentifier)
+	delete(manager.currentReceiptNumber, deviceIdentifier)
+	manager.Unlock()
+
+	log.Printf("[webrtc] last subscriber of device %s left (%s), closing agent", deviceIdentifier, reason)
+	if sub != nil && sub.PeerConnection != nil {
+		_ = sub.PeerConnection.Close()
+	}
+	if agent != nil {
+		agent.Close()
+	}
+}
+
+// CountSubscribers returns the number of live browser sessions for a device.
+func (manager *WebRTCManager) CountSubscribers(deviceIdentifier string) int {
+	b := manager.broadcasterFor(deviceIdentifier)
+	if b == nil {
+		return 0
+	}
+	b.Lock.RLock()
+	defer b.Lock.RUnlock()
+	return len(b.Subscribers)
+}
+
+// ListenRTPVideo forwards picture-loss indications (key-frame requests) to the
+// device's current agent. Resolving the agent on every packet means a rebuilt
+// pipeline still gets its key frames.
+func ListenRTPVideo(rtpSender *webrtc.RTPSender, broadcaster *DeviceBroadcaster) {
 	rtcpBuf := make([]byte, 1500)
 	for {
 		n, _, err := rtpSender.Read(rtcpBuf)
 		if err != nil {
+			// The sender is closed when the peer connection goes away; this is
+			// the normal end of the loop, not an error.
 			log.Printf("Error reading RTCP: %v", err)
 			return
 		}
@@ -737,29 +941,20 @@ func ListenRTPVideo(rtpSender *webrtc.RTPSender, agent *sagent.Agent) {
 		for _, p := range packets {
 			switch p.(type) {
 			case *rtcp.PictureLossIndication:
-				// log.Println("IDR requested via RTCP PLI")
-				agent.PLIRequest()
+				if agent := broadcaster.currentAgent(); agent != nil {
+					agent.PLIRequest()
+				}
 			}
 		}
 	}
 }
 
-func ListenRTPAudio(rtpSender *webrtc.RTPSender, agent *sagent.Agent) {
+func ListenRTPAudio(rtpSender *webrtc.RTPSender) {
 	rtcpBuf := make([]byte, 1500)
 	for {
-		_, _, err := rtpSender.Read(rtcpBuf)
-		if err != nil {
-			log.Printf("Error reading RTCP: %v", err)
+		if _, _, err := rtpSender.Read(rtcpBuf); err != nil {
 			return
 		}
-		// packets, err := rtcp.Unmarshal(rtcpBuf[:n])
-		// if err != nil {
-		// 	continue
-		// }
-		// for _, p := range packets {
-		// 	log.Printf("Received RTCP packet on audio track: %T\n", p)
-		// 	// 目前不处理音频相关的 RTCP 包
-		// }
 	}
 }
 

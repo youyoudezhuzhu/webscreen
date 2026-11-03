@@ -12,3 +12,6 @@ import "syscall"
 func localServerGroups() []uint32 { return nil }
 
 func localSysProcAttr(groups []uint32) *syscall.SysProcAttr { return nil }
+
+// killServerTree is a no-op on platforms without the on-device transport.
+func killServerTree(pid int) bool { return false }

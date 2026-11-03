@@ -28,3 +28,8 @@ fnpack/app/bin/NOTICE.txt
 fnpack/*.fpk
 fnpack/*.tgz
 fnpack/*.tar
+
+# 审计脚本临时产物
+androguard.db
+*.rotating.*
+.fpk-build/

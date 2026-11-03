@@ -13,20 +13,32 @@ log_msg "开始执行应用安装初始化回调 (install_callback)..."
 # 1. 预建运行数据目录
 mkdir -p "${TRIM_PKGVAR}" "${TRIM_PKGHOME}" 2>/dev/null || true
 
-# 2. 二进制必须可执行（fnpack 打包时已带权限，这里兜底）
+# 2. fnOS 不注入 DATA_LIBRARY_PATH，且会注入 HOME=/root：
+#    这里显式导出，保证设备注册表落在应用数据目录、而不是 /root。
+export DATA_LIBRARY_PATH="${DATA_LIBRARY_PATH:-${TRIM_PKGVAR}}"
+export HOME="${TRIM_PKGHOME:-${TRIM_PKGVAR}}"
+
+# 3. 二进制必须可执行（fnpack 打包时已带权限，这里兜底）
 chmod +x "${TRIM_APPDEST}/bin/webscreen" 2>/dev/null || true
 chmod +x "${TRIM_APPDEST}/bin/adb" 2>/dev/null || true
+chmod +x "${TRIM_APPDEST}/cmd/"* 2>/dev/null || true
 
-# 3. 清理可能残留的 socket / pid / 标记文件
+# 4. 清理可能残留的 socket / pid / 标记文件
 rm -f "${TRIM_APPDEST}/web.sock" \
       "${TRIM_PKGVAR}/app.pid" \
       "${TRIM_PKGVAR}/adb-started-by-app"
 
-# 4. USB ADB 需要访问 USB 总线：应用以 root 运行即可，这里只做可用性记录
+# 5. USB ADB 需要访问 USB 总线：应用以 root 运行即可，这里只做可用性记录
 if [ -d /dev/bus/usb ]; then
     log_msg "检测到 /dev/bus/usb，USB ADB 可用（应用以 root 运行）。"
 else
     log_msg "未检测到 /dev/bus/usb，本机将只能使用 Wi-Fi ADB。"
+fi
+
+# 6. 首次安装不强制设置 PIN（安装向导不支持输入 PIN），
+#    但必须让用户知道当前处于无认证模式；控制台里有一键设置入口。
+if [ ! -f "${TRIM_PKGVAR}/pin.txt" ]; then
+    log_msg "提示：尚未设置 PIN，Web 控制台为无认证模式。请在控制台「设置 → 安全」中启用。"
 fi
 
 log_msg "应用安装初始化回调执行完成。"

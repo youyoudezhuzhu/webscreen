@@ -179,8 +179,14 @@ func (a *Agent) parseUHIDDestroyEvent(raw []byte) (*sdriver.UHIDDestroyEvent, er
 }
 
 func (a *Agent) parseGetClipboardEvent(raw []byte) (*sdriver.GetClipboardEvent, error) {
-	// WS Packet: [Type 1]
-	// log.Printf("Parsing GetClipboardEvent, raw length: %d", len(raw))
+	// WS Packet: [Type 1][CopyKey 1]
+	//
+	// The length check is not optional: a 1-byte message (only the type byte)
+	// used to index raw[1] and panic inside Pion's readLoop goroutine, which has
+	// no recover and therefore killed the whole process - all devices.
+	if len(raw) < 2 {
+		return nil, fmt.Errorf("invalid get clipboard message length: %d", len(raw))
+	}
 	CopyKey := raw[1]
 	e := &sdriver.GetClipboardEvent{
 		CopyKey: CopyKey,

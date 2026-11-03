@@ -45,12 +45,31 @@ func localServerGroups() []uint32 {
 }
 
 // localSysProcAttr keeps uid/gid 0 and the supplementary groups gathered above.
+//
+// Setpgid makes the `sh -c` wrapper a process-group leader so the whole tree
+// (sh + app_process + the scrcpy JVM) can be killed together. Killing only the
+// wrapper left the real scrcpy server alive, holding the abstract socket, which
+// made every reconnect fail until the service was restarted.
 func localSysProcAttr(groups []uint32) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{
+		Setpgid: true,
 		Credential: &syscall.Credential{
 			Uid:    0,
 			Gid:    0,
 			Groups: groups,
 		},
 	}
+}
+
+// killServerTree kills the whole process group of the locally started server.
+// It returns false when the group could not be killed (caller falls back to
+// killing the direct child only).
+func killServerTree(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
+		return false
+	}
+	return true
 }

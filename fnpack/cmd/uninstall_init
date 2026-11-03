@@ -2,8 +2,23 @@
 
 ### This script is called before the user uninstalls the application.
 
-# 先清干净属于本应用的进程，避免卸载后 webscreen / scrcpy 残留
-pkill -f "${TRIM_APPDEST}/bin/webscreen" 2>/dev/null || true
+PORT="${webscreen_port:-8079}"
+
+# 先交给主控脚本停服务（它会按端口兜底清理）
+"${TRIM_APPDEST}/cmd/main" stop >/dev/null 2>&1 || true
+
+# 主控脚本可能已被删除/不可执行，再做一次兜底：按端口找 PID。
+# 注意不要用 pkill -f 匹配绝对路径：进程 argv 是 "./webscreen"，永远匹配不到。
+if command -v ss >/dev/null 2>&1; then
+    PIDS=$(ss -ltnp 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)
+    for p in ${PIDS}; do
+        kill -TERM "${p}" 2>/dev/null || true
+    done
+    sleep 1
+    for p in ${PIDS}; do
+        kill -KILL "${p}" 2>/dev/null || true
+    done
+fi
 pkill -f "[c]om.genymobile.scrcpy.Server" 2>/dev/null || true
 rm -f "${TRIM_APPDEST}/web.sock" "${TRIM_PKGVAR}/app.pid" "${TRIM_PKGVAR}/adb-started-by-app"
 

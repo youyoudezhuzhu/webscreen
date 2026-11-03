@@ -4,9 +4,31 @@
 ### 端口变化需要重启应用后生效，这里重启一次让配置立即生效。
 
 LOG_FILE="${TRIM_PKGVAR}/info.log"
-echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] 配置已更新，正在重启 webscreen 使端口等设置生效..." >> "${LOG_FILE}"
 
-"${TRIM_APPDEST}/cmd/main" stop >/dev/null 2>&1 || true
-"${TRIM_APPDEST}/cmd/main" start >/dev/null 2>&1 || true
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] $1" >> "${LOG_FILE}"
+}
+
+log_err() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR] $1" >> "${LOG_FILE}"
+}
+
+MAIN_BIN="${TRIM_APPDEST}/cmd/main"
+if [ ! -x "${MAIN_BIN}" ]; then
+    log_err "配置回调：找不到 ${MAIN_BIN}，无法重启 webscreen。"
+    exit 1
+fi
+
+log_msg "配置已更新，正在重启 webscreen 使端口等设置生效..."
+
+if ! "${MAIN_BIN}" stop; then
+    log_err "配置回调：停止 webscreen 失败，继续尝试启动。"
+fi
+if ! "${MAIN_BIN}" start; then
+    log_err "配置回调：重启后 webscreen 健康检查未通过，请查看 ${TRIM_PKGVAR}/webscreen.log。"
+    exit 1
+fi
+
+log_msg "配置回调执行完成，webscreen 已按新配置重启。"
 
 exit 0

@@ -1,6 +1,17 @@
 #!/bin/bash
-### WebScreen 应用主控脚本：start / stop / status
+### WebScreen 应用主控脚本：start / stop / status / health
 ### 由 fnOS 应用中心调用，负责拉起 webscreen 服务与它依赖的 adb。
+###
+### 设计要点（每条都对应一个真实踩过的坑）：
+###  - 启动成功的判据是「/healthz 可访问」，不是「进程还活着」；
+###  - stop 兜底用端口找 PID，不靠 pkill 的 argv 匹配
+###    （exec ./webscreen 后 argv 是相对路径，按绝对路径 pkill -f 永远不命中）；
+###  - 日志上限 + 原地轮转（服务自身用 -logfile 轮转，shell 侧日志在这里兜底）；
+###  - PIN 从 webscreen_pin / pin.txt 读取，命令行只传环境变量，避免 ps 泄漏；
+###  - DATA_LIBRARY_PATH / HOME 必须显式导出
+###    （fnOS 不注入 DATA_LIBRARY_PATH，且会注入 HOME=/root）。
+
+set -u
 
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 APP_LOG="${TRIM_PKGVAR}/webscreen.log"
@@ -8,16 +19,20 @@ PID_FILE="${TRIM_PKGVAR}/app.pid"
 ADB_FLAG="${TRIM_PKGVAR}/adb-started-by-app"
 BIN_DIR="${TRIM_APPDEST}/bin"
 PORT="${webscreen_port:-8079}"
+PIN_FILE="${TRIM_PKGVAR}/pin.txt"
 
 # 设备注册表（自定义名称 / 无线地址）落在应用数据目录，升级不丢
 export webscreen_datadir="${TRIM_PKGVAR}"
-
+export DATA_LIBRARY_PATH="${DATA_LIBRARY_PATH:-${TRIM_PKGVAR}}"
+export HOME="${TRIM_PKGHOME:-${TRIM_PKGVAR}}"
 # NAS 上没有可镜像的桌面：隐藏上游自带的「本机 Linux 桌面」条目
-# （它在飞牛端必然不可用，只会让用户困惑；设为 0 可恢复）
 export webscreen_hide_local_desktop="${webscreen_hide_local_desktop:-1}"
 
 RUN_USER="${wizard_webscreen_run_user:-root}"
 [ "${RUN_USER}" = "package" ] && RUN_USER="webscreen"
+
+LOG_MAX_BYTES=5242880
+LOG_KEEP_BYTES=1048576
 
 log_msg() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] $1" >> "${LOG_FILE}"
@@ -27,16 +42,86 @@ log_err() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR] $1" >> "${LOG_FILE}"
 }
 
+# trim_log FILE [max_bytes] [keep_bytes]
+# 原地重写（cat > file），不 mv/rename：否则已持有 fd 的写入方会继续写被改名的 inode。
+trim_log() {
+    local file="$1"
+    local max_bytes="${2:-${LOG_MAX_BYTES}}"
+    local keep_bytes="${3:-${LOG_KEEP_BYTES}}"
+    [ -f "${file}" ] || return 0
+    local size
+    size=$(stat -c %s "${file}" 2>/dev/null || echo 0)
+    [ "${size}" -gt "${max_bytes}" ] 2>/dev/null || return 0
+    local tmp="${file}.rotating.$$"
+    # tail 截断后的第一行可能是半行，用 awk 'NR>1' 丢掉
+    tail -c "${keep_bytes}" "${file}" 2>/dev/null | awk 'NR>1' > "${tmp}" 2>/dev/null || { rm -f "${tmp}"; return 0; }
+    cat "${tmp}" > "${file}" 2>/dev/null
+    rm -f "${tmp}"
+}
+
 check_process() {
     kill -0 "$1" 2>/dev/null
 }
 
+# 监听指定端口的进程 PID 列表（兜底清理用，比 pkill -f 精确）
+port_pids() {
+    local pids=""
+    if command -v ss >/dev/null 2>&1; then
+        pids=$(ss -ltnp 2>/dev/null | grep -E "[:.]${PORT}[[:space:]]" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)
+    fi
+    if [ -z "${pids}" ] && command -v lsof >/dev/null 2>&1; then
+        pids=$(lsof -ti "tcp:${PORT}" 2>/dev/null | sort -u)
+    fi
+    printf '%s\n' ${pids}
+}
+
+health_ok() {
+    local url="http://127.0.0.1:${PORT}/healthz"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS -m 3 "${url}" 2>/dev/null | grep -q '"status"'
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O - -T 3 "${url}" 2>/dev/null | grep -q '"status"'
+    else
+        # 没有 curl/wget 时退化为端口探测（不如健康检查可靠，但聊胜于无）
+        ss -ltn 2>/dev/null | grep -qE "[:.]${PORT}[[:space:]]"
+    fi
+}
+
+health_version() {
+    local url="http://127.0.0.1:${PORT}/healthz"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS -m 3 "${url}" 2>/dev/null | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4
+    fi
+}
+
+# PIN 来源：webscreen_pin 环境变量 > pin.txt > 显式无认证
+pin_args() {
+    if [ -n "${webscreen_pin:-}" ]; then
+        printf '%s' "-pin ${webscreen_pin}"
+        return
+    fi
+    if [ -f "${PIN_FILE}" ]; then
+        local pin
+        pin=$(tr -d '[:space:]' < "${PIN_FILE}" 2>/dev/null)
+        if printf '%s' "${pin}" | grep -qE '^[0-9]{6}$'; then
+            printf '%s' "-pin ${pin}"
+            return
+        fi
+    fi
+    printf '%s' "-no-auth"
+}
+
 status() {
+    if health_ok; then
+        return 0
+    fi
     if [ -f "${PID_FILE}" ]; then
         local pid
         pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
         if [ -n "${pid}" ] && check_process "${pid}"; then
-            return 0
+            # 进程在但 HTTP 不可用：不能算「运行中」，否则应用中心永远不会重启它。
+            log_err "webscreen 进程 (PID ${pid}) 存活但健康检查失败，判定为未正常运行"
+            return 1
         fi
         rm -f "${PID_FILE}"
     fi
@@ -44,8 +129,6 @@ status() {
 }
 
 # 启动 adb server：USB 设备必须靠它枚举与授权。
-# 若本机原本没有 adb server，则记录标记，停止应用时才由我们关掉，
-# 避免影响 NAS 上其它使用 adb 的程序。
 start_adb() {
     if ! ss -ltn 2>/dev/null | grep -q ':5037 '; then
         echo 1 > "${ADB_FLAG}"
@@ -60,14 +143,31 @@ start_adb() {
 }
 
 start_process() {
-    if status; then
-        log_msg "webscreen 已在运行，忽略本次启动请求。"
+    if health_ok; then
+        log_msg "webscreen 已在运行（健康检查通过），忽略本次启动请求。"
         return 0
     fi
 
     mkdir -p "${TRIM_PKGVAR}"
+    trim_log "${LOG_FILE}"
+    trim_log "${APP_LOG}"
     touch "${APP_LOG}"
-    : > "${APP_LOG}"
+
+    # 清理占用端口的陈旧进程（上次异常退出 / 升级前的实例）
+    local stale
+    stale=$(port_pids)
+    if [ -n "${stale}" ]; then
+        log_msg "清理占用端口 ${PORT} 的陈旧进程: $(printf '%s' "${stale}" | tr '\n' ' ')"
+        for p in ${stale}; do
+            kill -TERM "${p}" 2>/dev/null || true
+        done
+        sleep 1
+        for p in ${stale}; do
+            if check_process "${p}"; then
+                kill -KILL "${p}" 2>/dev/null || true
+            fi
+        done
+    fi
 
     # webscreen 通过 GetADBPath() 先找 ./adb，因此必须在其安装目录启动
     cd "${BIN_DIR}" || return 1
@@ -75,29 +175,49 @@ start_process() {
 
     start_adb
 
+    local pinargs
+    pinargs=$(pin_args)
+    if [ "${pinargs}" = "-no-auth" ]; then
+        log_msg "警告：未配置 PIN，Web 控制台当前为无认证模式（可在控制台「设置 → 安全」中启用）。"
+    fi
+
     log_msg "正在启动 webscreen (端口=${PORT}, 运行用户=${RUN_USER}, 目录=${BIN_DIR})..."
     if [ "${RUN_USER}" != "root" ] && id "${RUN_USER}" >/dev/null 2>&1; then
-        su -s /bin/bash "${RUN_USER}" -c "cd ${BIN_DIR} && exec ./webscreen -host 0.0.0.0 -port ${PORT}" >> "${APP_LOG}" 2>&1 &
+        su -s /bin/bash "${RUN_USER}" -c "cd ${BIN_DIR} && exec ./webscreen -host 0.0.0.0 -port ${PORT} -logfile ${APP_LOG} ${pinargs}" >> "${APP_LOG}" 2>&1 &
     else
-        bash -c "cd ${BIN_DIR} && exec ./webscreen -host 0.0.0.0 -port ${PORT}" >> "${APP_LOG}" 2>&1 &
+        bash -c "cd ${BIN_DIR} && exec ./webscreen -host 0.0.0.0 -port ${PORT} -logfile ${APP_LOG} ${pinargs}" >> "${APP_LOG}" 2>&1 &
     fi
     local pid=$!
     printf "%s" "${pid}" > "${PID_FILE}"
 
-    sleep 2
-    if ! check_process "${pid}"; then
-        log_err "webscreen 启动失败（PID ${pid} 意外退出）。"
-        tail -n 20 "${APP_LOG}" >> "${LOG_FILE}" 2>/dev/null
-        rm -f "${PID_FILE}"
-        return 1
-    fi
+    # 启动成功的判据是健康检查可访问（进程活着但 HTTP 不可用 = 没起来）
+    local i
+    for i in $(seq 1 20); do
+        if health_ok; then
+            local ver
+            ver=$(health_version)
+            log_msg "webscreen 已启动 (PID=${pid}, version=${ver:-unknown})。"
+            return 0
+        fi
+        if ! check_process "${pid}"; then
+            break
+        fi
+        sleep 1
+    done
 
-    log_msg "webscreen 已启动 (PID=${pid})。"
-    return 0
+    log_err "webscreen 启动失败：健康检查未通过（端口 ${PORT}）。"
+    tail -n 30 "${APP_LOG}" >> "${LOG_FILE}" 2>/dev/null
+    if check_process "${pid}"; then
+        kill -TERM "${pid}" 2>/dev/null || true
+    fi
+    rm -f "${PID_FILE}"
+    return 1
 }
 
 stop_process() {
     log_msg "正在停止 webscreen..."
+    trim_log "${LOG_FILE}"
+    trim_log "${APP_LOG}"
 
     if [ -r "${PID_FILE}" ]; then
         local pid
@@ -105,20 +225,35 @@ stop_process() {
         if [ -n "${pid}" ] && check_process "${pid}"; then
             kill -TERM "${pid}" 2>/dev/null || true
             local count=0
-            while check_process "${pid}" && [ ${count} -lt 5 ]; do
+            while check_process "${pid}" && [ ${count} -lt 10 ]; do
                 sleep 1
                 count=$((count + 1))
             done
             if check_process "${pid}"; then
-                log_err "webscreen (PID ${pid}) 未在 5 秒内退出，发送 SIGKILL。"
+                log_err "webscreen (PID ${pid}) 未在 10 秒内退出，发送 SIGKILL。"
                 kill -KILL "${pid}" 2>/dev/null || true
             fi
         fi
         rm -f "${PID_FILE}"
     fi
 
-    # 兜底清理：webscreen 自身与它拉起的 scrcpy server，都不能留残留进程
-    pkill -f "${BIN_DIR}/webscreen" 2>/dev/null || true
+    # 兜底：按端口找残留实例（pkill -f 匹配不到 exec ./webscreen 的 argv，不要再用）
+    local left
+    left=$(port_pids)
+    if [ -n "${left}" ]; then
+        log_err "端口 ${PORT} 仍被占用，强制清理: $(printf '%s' "${left}" | tr '\n' ' ')"
+        for p in ${left}; do
+            kill -TERM "${p}" 2>/dev/null || true
+        done
+        sleep 1
+        for p in ${left}; do
+            if check_process "${p}"; then
+                kill -KILL "${p}" 2>/dev/null || true
+            fi
+        done
+    fi
+
+    # scrcpy server 是 webscreen 的子进程，正常退出会自行清理；这里只处理残留
     pkill -f "[c]om.genymobile.scrcpy.Server" 2>/dev/null || true
 
     # 仅当 adb server 是由本应用启动时才关闭
@@ -129,12 +264,11 @@ stop_process() {
         rm -f "${ADB_FLAG}"
     fi
 
-    rm -f "${TRIM_APPDEST}/web.sock"
-    log_msg "webscreen 已停止，残留进程已清理。"
+    log_msg "webscreen 已停止。"
     return 0
 }
 
-case $1 in
+case "${1:-}" in
 start)
     start_process
     ;;
@@ -147,6 +281,14 @@ status)
     else
         exit 3
     fi
+    ;;
+health)
+    if health_ok; then
+        echo "healthy ${PORT} version=$(health_version)"
+        exit 0
+    fi
+    echo "unhealthy ${PORT}"
+    exit 3
     ;;
 *)
     exit 1

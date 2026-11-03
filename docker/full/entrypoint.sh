@@ -51,6 +51,21 @@ fi
 
 
 # 4. 启动你的主程序 webscreen
-echo "[Init] Starting webscreen on port $PORT..."
+#    PIN 为 6 位数字时启用认证；留空或写 DISABLED 表示显式关闭认证。
+#    （旧版把 DISABLED 直接传给 -pin，导致 main 的参数校验 log.Fatal，容器无限重启。）
+DATA_DIR="${webscreen_datadir:-/data}"
+mkdir -p "${DATA_DIR}" 2>/dev/null || true
+export webscreen_datadir="${DATA_DIR}"
+
+PIN_ARGS=""
+if [ -n "${PIN:-}" ] && [ "${PIN}" != "DISABLED" ]; then
+    PIN_ARGS="-pin ${PIN}"
+else
+    PIN_ARGS="-no-auth"
+    echo "[Init] WARNING: authentication is DISABLED. Anyone who can reach this port can control the device."
+fi
+
+echo "[Init] Starting webscreen on port $PORT (data=$DATA_DIR)..."
 # exec 替换当前 shell 进程，接收停止信号
-exec ./webscreen -port "${PORT}" -pin "${PIN}"
+# -logfile 让服务自己做上限与原地轮转：容器里的日志不能无限增长
+exec ./webscreen -host 0.0.0.0 -port "${PORT}" -logfile "${DATA_DIR}/webscreen.log" ${PIN_ARGS}

@@ -3,7 +3,6 @@ package webservice
 import (
 	"log"
 	"math/rand"
-	"net/http"
 	"strings"
 	"time"
 	sagent "webscreen/streamAgent"
@@ -23,10 +22,10 @@ func sdpOffersH265(sdp string) bool {
 	return strings.Contains(lower, "h265") || strings.Contains(lower, "hevc")
 }
 
+// upgrader validates the Origin header: cross-site WebSocket upgrades are how a
+// malicious page would otherwise drive the device through the user's browser.
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool {
-		return true // Allow all origins for development
-	},
+	CheckOrigin: allowedOrigin,
 }
 
 func randomString(length int) string {
@@ -38,10 +37,8 @@ func randomString(length int) string {
 	return string(b)
 }
 
-// /:id/ws
+// /screen/ws
 func (wm *WebMaster) handleScreenWS(c *gin.Context) {
-	// Implement WebSocket handling for screen here
-	// Parse URL parameters
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		log.Println("Failed to upgrade to websocket:", err)
@@ -75,14 +72,11 @@ func (wm *WebMaster) handleScreenWS(c *gin.Context) {
 
 	// Create a unique ID for one abstract device
 	deviceIdentifier := config.DeviceType + "_" + config.DeviceID + "_" + config.DeviceIP + "_" + config.DevicePort
-	// Hash the identifier to ensure it's a valid filename and not too long
-	// h := sha256.New()
-	// h.Write([]byte(deviceIdentifier))
-	// deviceIdentifier = fmt.Sprintf("%x", h.Sum(nil))
 
 	finalSDP, receiptNo, err := wm.WebRTCManager.NewSubscriber(deviceIdentifier, config.SDP, config)
 	if err != nil {
 		log.Println("Failed to handle new connection:", err)
+		wm.health.RecordError(CompWebRTC, "webrtc init: "+err.Error())
 		conn.WriteJSON(map[string]any{"status": "error", "message": err.Error(), "stage": "webrtc_init"})
 		return
 	}
@@ -91,17 +85,51 @@ func (wm *WebMaster) handleScreenWS(c *gin.Context) {
 		conn.WriteJSON(map[string]any{"status": "error", "message": "Failed to create WebRTC connection", "stage": "webrtc_init"})
 		return
 	}
+
+	// The browser refresh / network drop closes the signalling socket first;
+	// ICE may take many seconds to notice. Releasing the session here is what
+	// makes "refresh the page" reconnect instantly instead of leaking a peer
+	// connection and a scrcpy agent per refresh.
+	// The subscriber is fetched below; the deferred release needs its identity
+	// so a late callback from a previous session cannot remove a newer one.
+	var ownedSub *Subscriber
+	released := false
+	release := func(reason string) {
+		if released {
+			return
+		}
+		released = true
+		wm.WebRTCManager.RemoveSubscriber(deviceIdentifier, receiptNo, ownedSub, reason)
+	}
+	defer release("signalling socket closed")
+
 	log.Println("deviceIdentifier:", deviceIdentifier, "receiptNo:", receiptNo)
-	conn.WriteJSON(map[string]any{"status": "ok", "sdp": finalSDP, "stage": "webrtc_init"})
+	conn.WriteJSON(map[string]any{
+		"status":            "ok",
+		"sdp":               finalSDP,
+		"stage":             "webrtc_init",
+		"device_identifier": deviceIdentifier,
+		"receipt":           receiptNo,
+	})
 
 	sub, exists := wm.WebRTCManager.GetSubscriber(deviceIdentifier, receiptNo)
+	ownedSub = sub
 	if !exists {
 		log.Printf("Failed to get subscriber for device %s", deviceIdentifier)
 		conn.WriteJSON(map[string]any{"status": "error", "message": "Failed to get subscriber", "stage": "webrtc_init"})
 		return
 	}
+
+	// Wait for the peer connection, with a bounded timeout: the old loop waited
+	// forever when ICE never completed, holding a goroutine per stuck browser.
+	negotiateDeadline := time.Now().Add(25 * time.Second)
 Loop:
 	for {
+		select {
+		case <-c.Request.Context().Done():
+			return
+		default:
+		}
 		switch sub.PeerConnection.ConnectionState() {
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			log.Printf("Peer connection for device %s is in state %s, closing WebSocket", deviceIdentifier, sub.PeerConnection.ConnectionState())
@@ -110,13 +138,24 @@ Loop:
 		case webrtc.PeerConnectionStateConnected:
 			break Loop
 		default:
-			time.Sleep(1 * time.Second)
+			if time.Now().After(negotiateDeadline) {
+				log.Printf("ICE negotiation timed out for device %s", deviceIdentifier)
+				wm.health.RecordError(CompWebRTC, "ICE negotiation timed out")
+				conn.WriteJSON(map[string]any{"status": "error", "message": "ICE negotiation timed out", "stage": "webrtc_connection"})
+				return
+			}
+			select {
+			case <-c.Request.Context().Done():
+				return
+			case <-time.After(200 * time.Millisecond):
+			}
 		}
 	}
 
 	err = wm.WebRTCManager.Start(deviceIdentifier, receiptNo, config)
 	if err != nil {
 		log.Printf("Failed to start WebRTC session for device %s: %v", deviceIdentifier, err)
+		wm.health.RecordError(CompWebRTC, "session start: "+err.Error())
 		conn.WriteJSON(map[string]any{"status": "error", "message": err.Error(), "stage": "webrtc_start"})
 		return
 	}
@@ -134,10 +173,17 @@ Loop:
 	defer android.GetManager().MarkStreaming(config.DeviceID, false)
 	capabilities := agent.Capabilities()
 	log.Printf("Driver Capabilities: %+v", capabilities)
-	media_meta := agent.GetMediaMeta()
-	conn.WriteJSON(map[string]interface{}{"status": "ok", "capabilities": capabilities, "media_meta": media_meta, "stage": "webrtc_metainfo"})
+	mediaMeta := agent.GetMediaMeta()
+	conn.WriteJSON(map[string]interface{}{
+		"status":            "ok",
+		"capabilities":      capabilities,
+		"media_meta":        mediaMeta,
+		"stage":             "webrtc_metainfo",
+		"device_identifier": deviceIdentifier,
+		"receipt":           receiptNo,
+	})
 
-	// Keep consuming the signaling connection after SDP negotiation. Gorilla
+	// Keep consuming the signalling connection after SDP negotiation. Gorilla
 	// processes close, ping and pong control frames while reading, and the
 	// browser also uses this socket for explicit key-frame requests.
 	const (
@@ -176,17 +222,11 @@ Loop:
 			return
 		}
 		if messageType == websocket.BinaryMessage && len(payload) > 0 && payload[0] == requestKeyFrameType {
-			agent.PLIRequest()
+			if agent := wm.WebRTCManager.broadcasterFor(deviceIdentifier); agent != nil {
+				if a := agent.currentAgent(); a != nil {
+					a.PLIRequest()
+				}
+			}
 		}
 	}
 }
-
-// func (wm *WebMaster) removeScreenSession(deviceIdentifier string) {
-// 	log.Printf("Removing screen session: %s", deviceIdentifier)
-// 	if session, exists := wm.ScreenSessions[deviceIdentifier]; exists {
-// 		if session.WSConn != nil {
-// 			session.WSConn.Close()
-// 		}
-// 	}
-// 	delete(wm.ScreenSessions, deviceIdentifier)
-// }
