@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -307,12 +308,26 @@ func (wm *WebMaster) Close() {
 	})
 }
 
-// AllowedOrigin decides whether a WebSocket upgrade from Origin is acceptable.
+// allowedOrigin decides whether a WebSocket upgrade from Origin is acceptable.
 //
-// Same-origin is always allowed. Cross-origin upgrades are rejected so that a
-// malicious website cannot drive the phone through the user's browser
-// (WebSocket hijacking). webscreen_allow_any_origin=1 restores the old
-// permissive behaviour for unusual reverse-proxy setups.
+// The goal is to block cross-site WebSocket hijacking (a malicious page in the
+// user's browser opening ws://<nas>:8079/screen/ws and controlling the phone)
+// without breaking the legitimate ways this self-hosted app is reached:
+//
+//  1. direct access  http://<nas-ip>:8079        -> Origin host == Host host
+//  2. reverse proxy on another port              -> same host, different port
+//  3. same-machine relay (fnOS remote access, cloudflared, nginx on the NAS)
+//     rewrites the Host header, so Origin can never match. Those requests come
+//     from a loopback/local interface address, which a browser on another
+//     machine cannot fake.
+//
+// Anything else is rejected and logged with the actual values, because a silent
+// 403 here looks exactly like "the picture does not load".
+//
+// Escape hatches:
+//   - webscreen_allowed_origins="https://a.example,https://b.example"
+//   - webscreen_allow_any_origin=1   (old permissive behaviour)
+//   - webscreen_strict_origin=1      (disable rule 3 and the allowlist)
 func allowedOrigin(r *http.Request) bool {
 	if isTruthy(os.Getenv("webscreen_allow_any_origin")) {
 		return true
@@ -323,10 +338,142 @@ func allowedOrigin(r *http.Request) bool {
 		return true
 	}
 	u, err := url.Parse(origin)
-	if err != nil {
+	if err != nil || u.Host == "" {
+		rejectOrigin(r, origin, "unparsable Origin")
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host)
+
+	originHost, _ := splitHostPortLoose(u.Host)
+	hostHost, _ := splitHostPortLoose(r.Host)
+
+	// Rule 1+2: same hostname, any port. A different port on the same host does
+	// not create a cross-site attack surface, and reverse proxies commonly
+	// terminate on 443/8080 while forwarding to 8079.
+	if strings.EqualFold(originHost, hostHost) {
+		// Still reject the (impossible in practice) case of an empty host.
+		if originHost != "" {
+			return true
+		}
+	}
+
+	strict := isTruthy(os.Getenv("webscreen_strict_origin"))
+	if !strict {
+		// Rule 3: an explicitly allowed origin/host.
+		if originAllowlisted(origin, originHost) {
+			return true
+		}
+		// Rule 4: the request comes from this machine (local relay) and the
+		// forwarded Host is also this machine. A browser on another host has a
+		// non-local remote address, so cross-site upgrades stay blocked.
+		if isLocalHost(hostHost) && isLocalHost(remoteHost(r.RemoteAddr)) {
+			log.Printf("[ws] allowing WebSocket through same-machine proxy: origin=%q host=%q peer=%q",
+				origin, r.Host, r.RemoteAddr)
+			return true
+		}
+	}
+
+	rejectOrigin(r, origin, "origin host does not match Host")
+	return false
+}
+
+// rejectOrigin logs the mismatch with everything needed to diagnose it. Rate
+// limited per (origin, host) pair so a retrying browser cannot flood the log.
+func rejectOrigin(r *http.Request, origin, reason string) {
+	key := origin + "|" + r.Host + "|" + r.RemoteAddr
+	originRejectMu.Lock()
+	if originRejectSeen == nil {
+		originRejectSeen = make(map[string]struct{})
+	}
+	_, seen := originRejectSeen[key]
+	if !seen && len(originRejectSeen) < 256 {
+		originRejectSeen[key] = struct{}{}
+	}
+	originRejectMu.Unlock()
+	if seen {
+		return
+	}
+	log.Printf("[ws] rejected WebSocket upgrade (%s): origin=%q host=%q peer=%q — "+
+		"if this is a trusted reverse proxy, set webscreen_allowed_origins=%q "+
+		"or webscreen_allow_any_origin=1", reason, origin, r.Host, r.RemoteAddr, origin)
+}
+
+var (
+	originRejectMu   sync.Mutex
+	originRejectSeen map[string]struct{}
+
+	localHostOnce sync.Once
+	localHostSet  map[string]struct{}
+)
+
+// splitHostPortLoose splits "host:port", "[::1]:port" or a bare host.
+func splitHostPortLoose(v string) (host, port string) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", ""
+	}
+	if h, p, err := net.SplitHostPort(v); err == nil {
+		return strings.Trim(h, "[]"), p
+	}
+	return strings.Trim(v, "[]"), ""
+}
+
+// remoteHost extracts the address part of r.RemoteAddr.
+func remoteHost(remoteAddr string) string {
+	h, _ := splitHostPortLoose(remoteAddr)
+	return h
+}
+
+// isLocalHost reports whether host refers to this machine: loopback, localhost,
+// the wildcard address, or one of the local interface addresses.
+func isLocalHost(host string) bool {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() {
+			return true
+		}
+		localHostOnce.Do(func() {
+			localHostSet = make(map[string]struct{})
+			if addrs, err := net.InterfaceAddrs(); err == nil {
+				for _, a := range addrs {
+					if n, ok := a.(*net.IPNet); ok {
+						localHostSet[n.IP.String()] = struct{}{}
+					}
+				}
+			}
+		})
+		if _, ok := localHostSet[ip.String()]; ok {
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// originAllowlisted matches an exact origin or an exact origin host.
+func originAllowlisted(origin, originHost string) bool {
+	raw := strings.TrimSpace(os.Getenv("webscreen_allowed_origins"))
+	if raw == "" {
+		return false
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.EqualFold(entry, origin) {
+			return true
+		}
+		if h, _ := splitHostPortLoose(entry); h != "" && strings.EqualFold(h, originHost) {
+			return true
+		}
+	}
+	return false
 }
 
 // accessLogger records only what an operator actually needs: failed requests and

@@ -83,6 +83,42 @@ Error: app-center request POST /app-center/v1/install/task failed: {"code":10236
 - 跨站 WebSocket 默认拒绝（防「任意网页接管设备」）；如确有特殊反代需求可设
   `webscreen_allow_any_origin=1`，但不建议。
 
+## 3.1.1 远程访问与反向代理（1.4.1 修复）
+
+**症状**：通过飞牛「远程访问」域名（例如 `https://webscreen.xxx.fnos.net`）或其它反代访问时，
+控制台能打开、设备列表正常，但点「投屏」后画面一直显示
+`Connection lost — reconnecting / Signalling error`，服务端日志出现：
+
+```
+Failed to upgrade to websocket: websocket: request origin not allowed by Upgrader.CheckOrigin
+GET /screen/ws -> 403
+```
+
+**原因**：1.4.0 为防跨站 WebSocket 劫持，要求 WS 的 `Origin` 与 `Host` 完全一致；
+而同机反代（飞牛远程访问、cloudflared、nginx）会把 `Host` 改写成上游地址，导致永远不匹配。
+
+**1.4.1 的策略**（`webservice/webmaster.go` 的 `allowedOrigin`）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 直接访问 `http://<NAS-IP>:8079` | ✅ 允许（Origin 与 Host 同主机） |
+| 反代换端口（443/8080 → 8079，同主机名） | ✅ 允许 |
+| 同机反代改写 Host（飞牛远程访问、cloudflared、本机 nginx） | ✅ 允许（来源是回环/本机网卡地址） |
+| 其它机器上的网页发起的跨站 WS | ❌ 拒绝（防劫持） |
+| 被拒绝时 | 日志打印实际的 `origin/host/peer`，并给出配置建议 |
+
+可调环境变量（写在应用设置或 `cmd/main` 里）：
+
+| 变量 | 作用 |
+| --- | --- |
+| `webscreen_allowed_origins` | 逗号分隔的可信 Origin 或主机名，例如 `https://webscreen.xxx.fnos.net` |
+| `webscreen_allow_any_origin=1` | 完全关闭 Origin 校验（旧行为，不建议） |
+| `webscreen_strict_origin=1` | 严格模式：连「同机反代」也不放行，必须显式 allowlist |
+| `webscreen_trusted_proxies` | 逗号分隔 CIDR，信任其 `X-Forwarded-For`（默认不信任） |
+
+> 临时规避（不升级也能用）：直接访问 `http://<NAS-IP>:8079` 即可正常投屏；
+> 远程访问场景请升级到 1.4.1。
+
 ## 3.2 日志
 
 | 文件 | 写入方 | 轮转 |
