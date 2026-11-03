@@ -108,3 +108,43 @@ func indexOf(haystack, needle string) int {
 	}
 	return -1
 }
+
+// Through the fnOS unified gateway the request arrives with Host=localhost and
+// Origin=https://<id>.fnos.net, so the classic host match can never pass. The
+// gateway marks the request with X-WS-Gateway + X-Trim-Userid, and the browser
+// marks a same-origin handshake with Sec-Fetch-Site; that combination is the
+// signal to trust.
+func TestAllowedOriginGatewaySameOrigin(t *testing.T) {
+	cases := []struct {
+		name        string
+		origin      string
+		gateway     string
+		trimUser    string
+		secFetch    string
+		wantAllowed bool
+	}{
+		{"gateway same-origin", "https://jiazhenhui.fnos.net", "1", "1000", "same-origin", true},
+		{"gateway same-site", "https://jiazhenhui.fnos.net", "1", "1000", "same-site", true},
+		{"gateway cross-site rejected", "https://evil.example", "1", "1000", "cross-site", false},
+		{"gateway without fnOS user rejected", "https://jiazhenhui.fnos.net", "1", "", "same-origin", false},
+		{"no gateway flag (spoofed header on TCP) rejected", "https://jiazhenhui.fnos.net", "", "1000", "same-origin", false},
+		{"gateway https without fetch metadata", "https://jiazhenhui.fnos.net", "1", "1000", "", true},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(http.MethodGet, "http://localhost/screen/ws", nil)
+		r.Host = "localhost"
+		r.Header.Set("Origin", c.origin)
+		if c.gateway != "" {
+			r.Header.Set("X-WS-Gateway", c.gateway)
+		}
+		if c.trimUser != "" {
+			r.Header.Set("X-Trim-Userid", c.trimUser)
+		}
+		if c.secFetch != "" {
+			r.Header.Set("Sec-Fetch-Site", c.secFetch)
+		}
+		if got := allowedOrigin(r); got != c.wantAllowed {
+			t.Errorf("%s: allowedOrigin = %v, want %v", c.name, got, c.wantAllowed)
+		}
+	}
+}

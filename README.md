@@ -16,6 +16,11 @@
 
 ## 🚀 1.4.0 / 1.4.1：从「能用的投屏工具」到「可靠的远程控制平台」
 
+> **1.4.7 修复（FN Connect 实测根因）**：经 fnOS 网关转发时 **Host 被改写为 `localhost`**、
+> 浏览器 Origin 是 FN Connect 域名，原 Origin 校验把 `/screen/ws` 全部 403 → 无信令/无画面。
+> 现在网关已认证请求（`X-WS-Gateway` + `X-Trim-Userid`）且为 HTTPS 同源时放行；网关访问自动
+> 优先 WebSocket 传输，不再先等 WebRTC 失败。
+>
 > **1.4.6 修复（FN Connect 关键）**：接入 **fnOS 统一网关**——应用注册 `gatewayPrefix=/app/webscreen`
 > + `gatewaySocket=webscreen.sock`，后端监听 Unix socket 并处理前缀，前端全部改为 base 路径感知。
 > 这样「WebScreen 控制台」桌面入口在 **FN Connect 远程访问**下走 fnOS 网关（HTTP+WebSocket），

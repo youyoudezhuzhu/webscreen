@@ -85,8 +85,18 @@
       // transport: 'webrtc' (default) | 'ws'. In auto mode a failed WebRTC
       // connection (typical behind the fnOS FN Connect HTTP(S) relay) falls
       // back to media over the signalling WebSocket + WebCodecs.
-      this.initialTransport = this.options.transport === 'websocket' ? 'ws' : 'webrtc';
-      this.autoTransport = !this.options.transport || this.options.transport === 'auto';
+      // Requests below /app/<appname>/ mean the page was loaded through the fnOS
+      // unified gateway (FN Connect): WebRTC media cannot traverse that HTTP(S)
+      // relay, so start with the WebSocket transport instead of waiting for ICE
+      // to fail first.
+      const gatewayAccess = !!(typeof window.__WS_BASE__ === 'string' && window.__WS_BASE__.indexOf('/app/') === 0);
+      const requested = this.options.transport;
+      if (requested === 'websocket' || (requested !== 'webrtc' && gatewayAccess)) {
+        this.initialTransport = 'ws';
+      } else {
+        this.initialTransport = 'webrtc';
+      }
+      this.autoTransport = !requested || requested === 'auto';
       this.transport = this.initialTransport;
       this.wsFallbackUsed = false;
       this.wsPlayer = null;

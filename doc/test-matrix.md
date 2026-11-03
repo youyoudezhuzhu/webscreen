@@ -65,7 +65,9 @@
 | 统一网关：前缀路由（1.4.6） | ✅ 已验证（本地模拟网关） | Unix socket 0666；`/app/webscreen/healthz`、`/console`、`/screen/...`、`/static/*`、`/api/*` 全部 200；裸前缀 307；HTML 注入 `<base href="/app/webscreen/">`；直连根路径回归 200 |
 | 统一网关：浏览器端到端 | ✅ 已验证（真实 Chrome + WebSocket 代理） | 经 `/app/webscreen/console` 加载 0 个 HTTP 错误，串流页正确解析设备配置，WebSocket 媒体出画面 588×1440（mean_luma 240.87） |
 | 统一网关：SSO 信任 | ✅ 已验证（模拟 X-Trim-Userid） | 开 PIN 时网关注入用户头可免登录进入控制台；TCP 直连无法伪造（监听器会删除该头） |
-| 远程访问：FN Connect 真实环境 | ⚠️ 待用户在真实 FN Connect 下确认 | 本地以「WebRTC 不可用」模拟覆盖了同样的失败路径；真实隧道差异（WebSocket 路径、鉴权）需用户实测 |
+| 远程访问：FN Connect 真实环境根因 | ✅ 已定位（NAS 日志取证） | 网关转发 Host=localhost，Origin=https://jiazhenhui.fnos.net → `/screen/ws` 全部 403（日志原文）。1.4.7 放行网关认证+HTTPS 同源请求 |
+| 远程访问：网关 Origin 放行 | ✅ 已验证（HTTPS 网关模拟 + 真实 Chrome） | Host 改写为 localhost、注入 fnOS 用户头、HTTPS 页面：日志 `allowing WebSocket through fnOS gateway`，会话建立、ws-media 推送 |
+| 远程访问：FN Connect 真实浏览器复测 | ⏳ 待用户刷新页面确认 | 已热修复到 NAS 上的应用（1.4.7），刷新即可验证 | 本地以「WebRTC 不可用」模拟覆盖了同样的失败路径；真实隧道差异（WebSocket 路径、鉴权）需用户实测 |
 | 设备卡片操作按钮（1.4.5） | ✅ 已验证（真实 Chrome） | 4 个按钮 35×35px（原 27px 的 1.3 倍），与「开始串流」同一行（卡片底栏高度 43px） |
 | 前端：触屏/物理键盘的实际手感、坐标映射真人操作、虚拟键盘组合键语义 | ❌ 未验证 | 需人工在真机浏览器逐项操作确认 |
 | 前端：文件上传/重命名/删除/APK 安装的实际写操作 | ⚠️ 部分验证 | 只读验证了真实 `/sdcard` 列表；写操作有二次确认与后端错误透出，未实际执行 |

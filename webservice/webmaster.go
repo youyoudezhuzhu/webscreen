@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -482,6 +483,34 @@ func allowedOrigin(r *http.Request) bool {
 		}
 	}
 
+	// Rule 5: fnOS unified gateway (FN Connect / remote access).
+	//
+	// The gateway terminates the browser connection, validates the fnOS session
+	// and forwards the request to our Unix socket with Host rewritten to
+	// "localhost"; the browser's Origin is the fnOS access domain
+	// (e.g. https://<id>.fnos.net), so rules 1/2 can never match. The gateway
+	// injects the trusted X-Trim-Userid header (only the gateway socket listener
+	// sets X-WS-Gateway; the TCP listener strips it), and a same-origin
+	// WebSocket handshake is tagged by the browser with
+	// Sec-Fetch-Site: same-origin — a page hosted on another site sends
+	// cross-site and stays rejected.
+	if r.Header.Get("X-WS-Gateway") == "1" && r.Header.Get("X-Trim-Userid") != "" {
+		fetchSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+		if fetchSite == "same-origin" || fetchSite == "same-site" {
+			log.Printf("[ws] allowing WebSocket through fnOS gateway: origin=%q sec-fetch-site=%s user=%q",
+				origin, fetchSite, r.Header.Get("X-Trim-Userid"))
+			return true
+		}
+		// Some browsers/proxies omit fetch metadata. The gateway already
+		// authenticated the fnOS user, so accept an HTTPS origin in that case.
+		if fetchSite == "" && strings.EqualFold(u.Scheme, "https") {
+			log.Printf("[ws] allowing WebSocket through fnOS gateway (no fetch metadata): origin=%q", origin)
+			return true
+		}
+		rejectOrigin(r, origin, "gateway request without same-origin fetch metadata (Sec-Fetch-Site="+fetchSite+")")
+		return false
+	}
+
 	strict := isTruthy(os.Getenv("webscreen_strict_origin"))
 	if !strict {
 		// Rule 3: an explicitly allowed origin/host.
@@ -521,6 +550,22 @@ func rejectOrigin(r *http.Request, origin, reason string) {
 	log.Printf("[ws] rejected WebSocket upgrade (%s): origin=%q host=%q peer=%q — "+
 		"if this is a trusted reverse proxy, set webscreen_allowed_origins=%q "+
 		"or webscreen_allow_any_origin=1", reason, origin, r.Host, r.RemoteAddr, origin)
+	// One-shot header dump: enough to diagnose a new deployment (fnOS gateway,
+	// reverse proxy, tunnel) without flooding the log on the browser retry loop.
+	log.Printf("[ws]   request headers: sec-fetch-site=%q sec-fetch-mode=%q gateway=%q trim-user=%q x-forwarded-host=%q x-real-ip=%q forwarded=%q referer=%q",
+		r.Header.Get("Sec-Fetch-Site"), r.Header.Get("Sec-Fetch-Mode"), r.Header.Get("X-WS-Gateway"),
+		r.Header.Get("X-Trim-Userid"), r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Real-IP"),
+		r.Header.Get("Forwarded"), r.Header.Get("Referer"))
+	names := make([]string, 0, len(r.Header))
+	for k := range r.Header {
+		if strings.EqualFold(k, "Cookie") || strings.EqualFold(k, "Authorization") {
+			names = append(names, k+"=<redacted>")
+			continue
+		}
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	log.Printf("[ws]   header names: %v", names)
 }
 
 var (

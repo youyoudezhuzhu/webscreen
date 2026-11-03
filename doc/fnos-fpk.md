@@ -164,6 +164,11 @@ WebRTC 媒体（UDP）无法穿透。因此 1.4.6 起改用 fnOS 官方推荐的
 - 局域网直连：`http://<NAS>:8079/console`（保持可用，走 TCP）
 - FN Connect / 应用中心入口：`https://<fnconnect域名>/app/webscreen/`（走网关）
 
+常见问题：如果 FN Connect 下一直"连接中/无画面"，看 `$TRIM_PKGVAR/webscreen.log`，
+1.4.6 及更早会看到 `/screen/ws -> 403 ... origin host does not match Host`：
+fnOS 网关把 Host 改写成 `localhost`，而浏览器 Origin 是 FN Connect 域名。
+1.4.7 已修复（网关认证 + HTTPS 同源时放行 WebSocket），并会自动优先走 WebSocket 传输。
+
 要求：浏览器需支持 WebCodecs（Chrome/Edge 等桌面浏览器），远程 HTTPS 地址满足安全上下文；
 不支持时会给出明确提示，不会静默黑屏。升级到 1.4.6 后请在应用中心重新启动应用，
 让 fnOS 读取新的网关入口配置。
