@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -280,7 +281,15 @@ func (wm *WebMaster) deviceIdentifierFromRequest(c *gin.Context) (string, uint32
 		}
 		return "", 0
 	}
-	return id, 0
+	// The receipt identifies which viewer is asking; without it "is this me the
+	// controller?" can never be true.
+	receipt := uint32(0)
+	if raw := c.Query("receipt"); raw != "" {
+		if v, err := strconv.ParseUint(raw, 10, 32); err == nil {
+			receipt = uint32(v)
+		}
+	}
+	return id, receipt
 }
 
 // GET /api/control/state?device_identifier=...&receipt=N

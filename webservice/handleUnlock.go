@@ -26,6 +26,9 @@ const (
 
 // User need to enter correct PIN to unlock the web access
 func (wm *WebMaster) handleUnlock(c *gin.Context) {
+	// With authentication disabled this endpoint is a no-op: it deliberately
+	// does not parse the body, so clients built for the authenticated flow do
+	// not start failing when the operator turns the PIN off.
 	if !wm.authEnabled() {
 		c.JSON(http.StatusOK, gin.H{"result": "success", "message": "authentication is disabled"})
 		return
@@ -35,7 +38,7 @@ func (wm *WebMaster) handleUnlock(c *gin.Context) {
 		PIN string `json:"pin"`
 	}
 	if err := c.BindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"result": "error", "message": "Invalid request"})
+		c.JSON(http.StatusBadRequest, gin.H{"result": "error", "message": "Invalid request"})
 		return
 	}
 

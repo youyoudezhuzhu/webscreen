@@ -139,7 +139,7 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/auth/info` | 公开。`{"enabled":true,"mode":"pin"}` |
-| POST | `/unlock` | 公开。`{"pin":"123456"}` → `{"result":"success","token":"..."}`，失败 `{"result":"failed","leftTries":N}`，锁定 `{"lockUntil":"..."}` |
+| POST | `/unlock` | 公开。`{"pin":"123456"}` → `{"result":"success","token":"..."}`，失败 `{"result":"failed","leftTries":N}`，锁定 `{"lockUntil":"..."}`。**认证关闭时该接口是 no-op，直接返回 success 且不解析请求体** |
 | POST | `/api/auth/logout` | 清除 Cookie |
 | POST | `/api/auth/pin` | 设置/修改/关闭认证：`{"enabled":true,"pin":"123456"}` 或 `{"enabled":false}` |
 

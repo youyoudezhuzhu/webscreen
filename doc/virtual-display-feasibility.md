@@ -209,14 +209,22 @@ FLAG_SECURE 绕过：不做通用承诺，仅提供检测提示与文档说明�
 
 ## 4. 真机验证记录
 
-| 项目 | 状态 | 说明 |
+测试机：Samsung SM-F731U，Android 16（USB ADB，R5CW7163HAM）。
+
+| 项目 | 状态 | 证据 |
 |---|---|---|
-| `new_display` 参数解析 | ✅ 已通过源码确认 | 见 §1.1 |
-| 本仓库当前 `new_display` 参数错误 | ✅ 已通过源码确认 | `driver.go` 把 max_fps 当 dpi |
-| TYPE_START_APP 报文格式 | ✅ 已通过源码确认 | 见 §1.2 |
-| 虚拟显示真机出画面 | ⚠️ **未验证** | 需要在真机（本仓库的测试机为三星 SM-F731U / Android 16）上实际开启 `new_display` 观察；本次交付未在真机启用该实验功能 |
+| `new_display` 参数解析 | ✅ 源码确认 | 见 §1.1 |
+| 本仓库原 `new_display` 参数错误 | ✅ 源码确认 + 已修复 | `driver.go` 曾把 max_fps 当 dpi；现改为 `new_display_dpi`（默认 420） |
+| 整屏串流基线 | ✅ **真机通过** | `video_frames=11 audio_frames=400 first_frame=31ms 522x1280 alive=true`（8s，静态画面按需出帧） |
+| 虚拟显示真机出画面 | ✅ **真机通过** | 启动参数 `new_display=1280x720/320`；服务端日志 `New display: 1280x720/320 (id=5378)`；`video_frames=36 bytes=163182 first_frame=537ms size=1280x720 alive=true` |
+| 指定应用启动（start_app） | ✅ **真机通过** | 服务端日志 `Starting app "设置" [com.android.settings] on display 5378`（随虚拟显示一起验证） |
+| 控制通道 ACK_CLIPBOARD 解析 | ✅ **真机通过** | 连续两次 SET_CLIPBOARD（sequence=7/8）后 GET_CLIPBOARD 成功读回 `"webscreen-control-test2"`，控制通道未失步（修复前会永久阻塞） |
+| `new_display` 不带分辨率（`/dpi` 形式） | ⚠️ 未真机验证 | 已按协议实现为 `/<dpi>`，需再跑一次真机确认 |
 | 多窗口并发 | ⚠️ 未实现，未验证 | 需先完成 5b 架构改造 |
 | FLAG_SECURE 实测 | ⚠️ 未验证 | 无通用方案，未做实验 |
+
+> 验证方式：一个直接调用 `sdriver/scrcpy` 的临时 Go 程序（不经过 WebRTC），在真机上建立
+> scrcpy 会话并统计视频/音频帧、验证控制消息往返；测试程序未提交进仓库。
 
 > 说明：本表的「未验证」项均未在交付说明中写成「已支持」。
 
