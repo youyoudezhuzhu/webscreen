@@ -809,7 +809,30 @@
       const moved = drag.moved;
       drag = null;
       dom.wbFab.classList.remove('is-dragging');
-      if (!moved) { toggleFabMenu(); return; }
+      if (!moved) {
+        toggleFabMenu();
+        // Touch tap: the synthesized click is dispatched *after* the menu has
+        // expanded, so its target becomes the menu button that now sits under
+        // the finger - which instantly closed the menu again. Swallow exactly
+        // that one click (it belongs to the tap that opened the menu).
+        if (ev.pointerType !== 'mouse' && dom.wbFabMenu && dom.wbFabMenu.classList.contains('is-open')) {
+          let removed = false;
+          const swallow = function (clickEv) {
+            if (removed) return;
+            removed = true;
+            document.removeEventListener('click', swallow, true);
+            clickEv.stopPropagation();
+            if (clickEv.cancelable) clickEv.preventDefault();
+          };
+          document.addEventListener('click', swallow, true);
+          setTimeout(function () {
+            if (removed) return;
+            removed = true;
+            document.removeEventListener('click', swallow, true);
+          }, 400);
+        }
+        return;
+      }
       // Snap to the nearest vertical edge and remember the position.
       const side = ev.clientX < (window.innerWidth || 800) / 2 ? 'left' : 'right';
       const top = clampFabTop(ev.clientY);
