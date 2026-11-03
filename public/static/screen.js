@@ -53,7 +53,7 @@
     [
       'wb', 'topbar', 'deviceName', 'deviceSub', 'connChip', 'connDot', 'connText',
       'latencyChip', 'latencyText', 'qualityChip', 'qualityText', 'controlChip',
-      'controlChipText', 'btnRetry', 'btnFullscreen', 'btnDrawer', 'stage', 'stageViewport',
+      'controlChipText', 'btnRetry', 'stage', 'stageViewport',
       'remoteVideo', 'remoteAudio', 'stagePlaceholder', 'placeholderSpinner', 'placeholderTitle',
       'placeholderDesc', 'placeholderRetry', 'connOverlay', 'overlaySpinner', 'overlayTitle',
       'overlayDesc', 'overlayRetry', 'hud', 'hudFps', 'hudFpsValue', 'hudBitrate',
@@ -796,10 +796,11 @@
           })
         : await WS.api('/api/device/capture-mode?device_id=' + encodeURIComponent(deviceID), { timeoutMs: 20000 });
       const current = dom.qCaptureMode ? dom.qCaptureMode.value : 'standard';
+      const currentLabel = i18n.t(current === 'root' ? 'capture_root' : current === 'auto' ? 'capture_auto' : 'capture_standard');
       const parts = [
         info.root_available ? i18n.t('capture_root_ok') : i18n.t('capture_root_no'),
         info.system_uid_available ? i18n.t('capture_secure_ok') : i18n.t('capture_secure_no'),
-        i18n.t('capture_current') + ': ' + current
+        i18n.t('capture_current') + ': ' + currentLabel
       ];
       if (!info.system_uid_available && info.reason) {
         parts.push(i18n.t('capture_reason') + ': ' + info.reason);
@@ -938,7 +939,7 @@
   function onFullscreenChange() {
     state.fullscreen = !!fullscreenElement();
     const label = i18n.t(state.fullscreen ? 'fullscreen_off' : 'fullscreen_on');
-    [dom.btnFullscreen, dom.btnFullscreenBottom].forEach(function (btn) {
+    [dom.btnFullscreenBottom].forEach(function (btn) {
       const use = btn.querySelector('use');
       if (use) use.setAttribute('href', state.fullscreen ? '/static/icons.svg#i-fullscreen-exit' : '/static/icons.svg#i-fullscreen');
       btn.setAttribute('title', label);
@@ -1015,9 +1016,7 @@
     dom.overlayRetry.addEventListener('click', function () { if (session) session.retryNow(); });
     dom.placeholderRetry.addEventListener('click', function () { if (session) session.retryNow(); });
     dom.btnRetry.addEventListener('click', function () { if (session) session.retryNow(); });
-    dom.btnFullscreen.addEventListener('click', toggleFullscreen);
     dom.btnFullscreenBottom.addEventListener('click', toggleFullscreen);
-    dom.btnDrawer.addEventListener('click', toggleDrawer);
     dom.btnDrawerBottom.addEventListener('click', toggleDrawer);
     dom.drawerClose.addEventListener('click', closeDrawer);
     dom.drawerTabSettings.addEventListener('click', function () { switchDrawerTab('settings'); });

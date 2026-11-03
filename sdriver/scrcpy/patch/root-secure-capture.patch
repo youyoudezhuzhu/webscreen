@@ -53,7 +53,7 @@ index 26a6ba9..5d43e44 100644
                      boolean rawStream = Boolean.parseBoolean(value);
                      if (rawStream) {
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/ScreenCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/ScreenCapture.java
-index 0768181..3676866 100644
+index 0768181..c7f79b6 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/video/ScreenCapture.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/ScreenCapture.java
 @@ -23,6 +23,7 @@ import android.graphics.Rect;
@@ -80,10 +80,34 @@ index 0768181..3676866 100644
          this.displayId = options.getDisplayId();
          assert displayId != Device.DISPLAY_ID_NONE;
          this.crop = options.getCrop();
-@@ -129,6 +132,21 @@ public class ScreenCapture extends SurfaceCapture {
+@@ -129,30 +132,50 @@ public class ScreenCapture extends SurfaceCapture {
              inputSize = videoSize;
          }
  
+-        try {
+-            virtualDisplay = ServiceManager.getDisplayManager()
+-                    .createVirtualDisplay("scrcpy", inputSize.getWidth(), inputSize.getHeight(), displayId, surface);
+-            Ln.d("Display: using DisplayManager API");
+-        } catch (Exception displayManagerException) {
+-            if (Build.BRAND.equalsIgnoreCase("oculus") && Build.MODEL.toLowerCase(Locale.ROOT).startsWith("quest")) {
+-                // Workaround for buggy createVirtualDisplay on Quest
+-                try {
+-                    virtualDisplay = (VirtualDisplay) VirtualDisplay.class.getDeclaredConstructors()[0].newInstance(null, null, null, surface);
+-                } catch (ReflectiveOperationException e) {
+-                    Ln.e("Could not create VirtualDisplay", e);
+-                }
+-            } else {
+-                try {
+-                    display = createDisplay();
+-
+-                    Size deviceSize = displayInfo.getSize();
+-                    int layerStack = displayInfo.getLayerStack();
+-                    setDisplaySurface(display, surface, deviceSize.toRect(), inputSize.toRect(), layerStack);
+-                    Ln.d("Display: using SurfaceControl API");
+-                } catch (Exception surfaceControlException) {
+-                    Ln.e("Could not create display using DisplayManager", displayManagerException);
+-                    Ln.e("Could not create display using SurfaceControl", surfaceControlException);
+-                    throw new AssertionError("Could not create display");
 +        if (secureCapture) {
 +            // WEBScreen privileged mode: mirror the display into a *secure*
 +            // virtual display, which is what makes FLAG_SECURE layers appear.
@@ -97,12 +121,41 @@ index 0768181..3676866 100644
 +                throw new IOException("Could not create secure virtual display: " + e);
 +            }
 +            Ln.d("Display: using SECURE VirtualDisplayConfig (FLAG_SECURE)");
-+            return;
-+        }
-         try {
-             virtualDisplay = ServiceManager.getDisplayManager()
-                     .createVirtualDisplay("scrcpy", inputSize.getWidth(), inputSize.getHeight(), displayId, surface);
-@@ -212,6 +230,15 @@ public class ScreenCapture extends SurfaceCapture {
++            // NOTE: do NOT return here. The code below must still notify the
++            // controller (vdListener.onNewVirtualDisplay) so that input events
++            // are mapped from video coordinates to device coordinates. Skipping
++            // it made touch input land in the middle of the screen because the
++            // raw (smaller) video coordinates were injected unchanged.
++        } else {
++            try {
++                virtualDisplay = ServiceManager.getDisplayManager()
++                        .createVirtualDisplay("scrcpy", inputSize.getWidth(), inputSize.getHeight(), displayId, surface);
++                Ln.d("Display: using DisplayManager API");
++            } catch (Exception displayManagerException) {
++                if (Build.BRAND.equalsIgnoreCase("oculus") && Build.MODEL.toLowerCase(Locale.ROOT).startsWith("quest")) {
++                    // Workaround for buggy createVirtualDisplay on Quest
++                    try {
++                        virtualDisplay = (VirtualDisplay) VirtualDisplay.class.getDeclaredConstructors()[0].newInstance(null, null, null, surface);
++                    } catch (ReflectiveOperationException e) {
++                        Ln.e("Could not create VirtualDisplay", e);
++                    }
++                } else {
++                    try {
++                        display = createDisplay();
++
++                        Size deviceSize = displayInfo.getSize();
++                        int layerStack = displayInfo.getLayerStack();
++                        setDisplaySurface(display, surface, deviceSize.toRect(), inputSize.toRect(), layerStack);
++                        Ln.d("Display: using SurfaceControl API");
++                    } catch (Exception surfaceControlException) {
++                        Ln.e("Could not create display using DisplayManager", displayManagerException);
++                        Ln.e("Could not create display using SurfaceControl", surfaceControlException);
++                        throw new AssertionError("Could not create display");
++                    }
+                 }
+             }
+         }
+@@ -212,6 +235,15 @@ public class ScreenCapture extends SurfaceCapture {
          // On Android 12 preview, SDK_INT is still R (not S), but CODENAME is "S".
          boolean secure = Build.VERSION.SDK_INT < AndroidVersions.API_30_ANDROID_11 || (Build.VERSION.SDK_INT == AndroidVersions.API_30_ANDROID_11
                  && !"S".equals(Build.VERSION.CODENAME));

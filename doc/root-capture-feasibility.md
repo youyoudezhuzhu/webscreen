@@ -159,6 +159,25 @@ if (callingUid != Process.SYSTEM_UID && (flags & VIRTUAL_DISPLAY_FLAG_SECURE) !=
 
 ---
 
+## 6.1 输入坐标映射（1.4.4 修复）
+
+采集画面尺寸（例如 440×1080）通常小于设备真实分辨率（1080×2640）。scrcpy 的
+`Controller` 依赖 `vdListener.onNewVirtualDisplay(displayId, PositionMapper)` 完成
+「视频坐标 → 设备坐标」的缩放；若没有收到该通知，它会退回「No display, use the raw
+coordinates」，把视频坐标原样当设备坐标注入。
+
+首版安全显示分支创建完虚拟显示后**提前 `return`**，恰好跳过了这次通知，于是出现
+「点屏幕底部、实际按在屏幕中下位置」。修复方式是：安全显示创建完成后不返回，继续走
+原有的 `vdListener.onNewVirtualDisplay()` 注册流程（标准/安全两条路径共用）。
+
+修复前后（真机日志，`capture_mode=root`，视频 440×1080、设备 1080×2640）：
+
+| 客户端视频坐标 | 修复前注入 | 修复后注入 | 期望 |
+| --- | --- | --- | --- |
+| (220, 972) 底部 | (220, 972) → 屏幕 37% | **(540, 2376) → 90%** | 90% ✅ |
+| (220, 540) 中间 | (220, 540) → 20% | **(540, 1320) → 50%** | 50% ✅ |
+| (220, 108) 顶部 | (220, 108) → 4% | **(540, 264) → 10%** | 10% ✅ |
+
 ## 7. 使用方式
 
 1. 在目标设备上通过 KernelSU / Magisk / APatch 给**本机 adb shell** 授予 Root

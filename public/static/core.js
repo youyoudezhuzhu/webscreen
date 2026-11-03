@@ -508,7 +508,7 @@
     if (isNaN(d.getTime())) return String(value);
     opts = opts || {};
     try {
-      return d.toLocaleString(i18n.lang === 'zh' ? 'zh-CN' : i18n.lang === 'ja' ? 'ja-JP' : 'en-US', {
+      return d.toLocaleString(i18n.lang === 'zh' ? 'zh-CN' : 'en-US', {
         hour12: false,
         month: opts.short ? undefined : '2-digit',
         day: '2-digit',

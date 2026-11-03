@@ -55,6 +55,8 @@
 | Root 特权采集：Android 16 真机（KernelSU，ADB 已授权） | ✅ 已验证（真机） | 标准模式同一 PIN 界面：解码后 `dark_ratio=0.9999`（黑）；`capture_mode=root`：`mean_luma=24.94 / dark_ratio=0.0021`（可见）；界面切换模式自动重建 Agent 且保持 Connected。能力 API：`system_uid_available=true`。详见 `doc/root-capture-feasibility.md` §6 |
 | Root 特权采集：权限边界 | ✅ 已验证（真机） | `su 0`(uid 0) + secure 显示 → `SecurityException: Requires CAPTURE_SECURE_VIDEO_OUTPUT`；`su 1000`(AID_SYSTEM) 才成功 —— 证明 root 不足、必须 system uid |
 | Root 特权采集：失败回退标准模式 | ⚠️ 部分验证 | 代码路径：能力探测失败/启动失败 → Agent 自动改回 `standard` 并通过数据通道提示；未在无 root 真机上实测 |
+| Root 特权采集：触摸坐标映射（1.4.4 修复） | ✅ 已验证（真机） | 服务端日志：客户端视频坐标 (220,972)/(220,540)/(220,108) → 注入设备坐标 (540,2376)/(540,1320)/(540,264)，分别落在 90%/50%/10% 位置（修复前为原样注入，点底部只到 37%） |
+| Root 特权采集：模式记忆 | ✅ 已验证（浏览器端真机回归） | 工作台切换 root → 写入该设备配置 → 刷新后新会话自动以 root 启动（服务端日志连续两次 `PRIVILEGED scrcpy server`） |
 | Root 特权采集：Android 12/13/14/15 与其它 ROM | ❌ 未验证 | 仅 Android 16（Samsung SM-F731U）验证；不同版本 `VirtualDisplayConfig` 差异未测，不宣称支持 |
 | Root 特权采集：SELinux Enforcing | ❌ 未验证 | 测试机为 Permissive（本机现状，未修改）；Enforcing 下 su 域行为需另测 |
 | Root 特权采集：UHID | ⚠️ 已知限制 | 特权模式 server 以 uid 1000 运行，不在 `uhid` 组 → `can_uhid=false`（触摸/键盘/剪贴板走控制通道仍可用） |

@@ -965,13 +965,35 @@
     return '/api/device/configDescription?device_type=' + encodeURIComponent(type) +
       '&device_id=' + encodeURIComponent(dev.serial);
   }
+  // Presets for the numeric/text config fields. The input stays free-form
+  // (datalist only suggests values), so manual values keep working.
+  const CFG_PRESETS = {
+    video_bit_rate: ['1M', '2M', '4M', '8M', '12M', '16M', '24M'],
+    max_fps: ['15', '30', '45', '60', '90', '120'],
+    max_size: ['720', '1024', '1280', '1440', '1920', '2560'],
+    new_display_dpi: ['120', '160', '240', '320', '420', '480'],
+    resolution: ['540x960', '720x1280', '1080x1920', '1080x2400', '1440x3200'],
+    video_codec_options: ['profile=1', 'profile=4', 'profile=8', 'level=102', 'max-bframes=0']
+  };
+  const CFG_OPTION_LABELS = {
+    capture_mode: { standard: 'capture_standard', root: 'capture_root', auto: 'capture_auto' },
+    video_codec: { h264: null, h265: null }
+  };
+
+  function cfgDescription(param) {
+    const key = param.name + '_desc';
+    const translated = i18n.t(key);
+    return translated === key ? (param.description || '') : translated;
+  }
+
   function makeField(param, currentValue) {
     const field = document.createElement('div');
     field.className = 'field';
     if (param.type !== 'boolean') {
       const label = document.createElement('label');
       label.textContent = i18n.t(param.name) + (param.required ? ' *' : '');
-      if (param.description) label.title = param.description;
+      const labelDesc = cfgDescription(param);
+      if (labelDesc) label.title = labelDesc;
       field.appendChild(label);
     }
     let input;
@@ -995,12 +1017,14 @@
       input.id = 'cfg-' + param.name;
       const auto = document.createElement('option');
       auto.value = '';
-      auto.textContent = i18n.t('auto');
+      auto.textContent = i18n.t('use_default');
       input.appendChild(auto);
+      const labelMap = CFG_OPTION_LABELS[param.name] || null;
       param.options.forEach(function (opt) {
         const o = document.createElement('option');
         o.value = String(opt);
-        o.textContent = String(opt);
+        const key = labelMap ? labelMap[String(opt)] : null;
+        o.textContent = key ? i18n.t(key) : String(opt);
         input.appendChild(o);
       });
       input.value = currentValue === undefined || currentValue === null
@@ -1016,12 +1040,42 @@
       const value = currentValue === undefined || currentValue === null ? param.default : currentValue;
       input.value = value === undefined || value === null ? '' : String(value);
       if (param.default !== undefined && param.default !== null) input.placeholder = String(param.default);
+      const presets = CFG_PRESETS[param.name];
+      if (presets && presets.length) {
+        const listId = 'cfg-presets-' + param.name + '-' + Math.random().toString(36).slice(2, 8);
+        const list = document.createElement('datalist');
+        list.id = listId;
+        presets.forEach(function (v) {
+          const o = document.createElement('option');
+          o.value = String(v);
+          list.appendChild(o);
+        });
+        input.setAttribute('list', listId);
+        field.appendChild(list);
+        const chips = document.createElement('div');
+        chips.className = 'preset-chips';
+        presets.forEach(function (v) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'chip chip--xs';
+          chip.textContent = String(v);
+          chip.addEventListener('click', function () {
+            input.value = String(v);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+          });
+          chips.appendChild(chip);
+        });
+        field.appendChild(chips);
+      }
       field.appendChild(input);
     }
-    if (param.description) {
+    const descText = cfgDescription(param);
+    if (descText) {
       const hint = document.createElement('div');
       hint.className = 'field__hint';
-      hint.textContent = param.description;
+      const presets = CFG_PRESETS[param.name];
+      hint.textContent = presets && presets.length ? descText + ' · ' + i18n.t('preset_hint') : descText;
       field.appendChild(hint);
     }
     return field;

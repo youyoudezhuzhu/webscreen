@@ -42,6 +42,23 @@
     return sec;
   }
 
+  function presetChips(input, presets) {
+    const wrap = document.createElement('div');
+    wrap.className = 'preset-chips';
+    presets.forEach(function (v) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip chip--xs';
+      chip.textContent = String(v);
+      chip.addEventListener('click', function () {
+        input.value = String(v);
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      wrap.appendChild(chip);
+    });
+    return wrap;
+  }
+
   function row(title, desc, control) {
     const el = document.createElement('div');
     el.className = 'setting-row';
@@ -79,12 +96,25 @@
     return input;
   }
 
-  function numberInput(value, attrs, onChange) {
+  function numberInput(value, attrs, onChange, presets) {
     const input = document.createElement('input');
     input.className = 'input';
     input.type = 'number';
     if (attrs) Object.keys(attrs).forEach(function (k) { input.setAttribute(k, attrs[k]); });
     input.value = value === undefined || value === null ? '' : String(value);
+    if (presets && presets.length) {
+      const listId = 'settings-presets-' + Math.random().toString(36).slice(2, 8);
+      const list = document.createElement('datalist');
+      list.id = listId;
+      presets.forEach(function (v) {
+        const o = document.createElement('option');
+        o.value = String(v);
+        list.appendChild(o);
+      });
+      input.setAttribute('list', listId);
+      // A datalist does not need to be next to its input; keep it in the body.
+      document.body.appendChild(list);
+    }
     input.addEventListener('change', function () { onChange(input.value); });
     return input;
   }
@@ -254,8 +284,7 @@
     sec.appendChild(row(i18n.t('language'), i18n.t('language_desc'),
       selectInput([
         { value: 'zh', label: i18n.t('language_zh') },
-        { value: 'en', label: i18n.t('language_en') },
-        { value: 'ja', label: i18n.t('language_ja') }
+        { value: 'en', label: i18n.t('language_en') }
       ], i18n.lang, function (value) { i18n.setLang(value); })));
 
     sec.appendChild(row(i18n.t('refresh_interval'), i18n.t('refresh_interval_desc'),
@@ -354,10 +383,12 @@
         { value: 'smooth', label: i18n.t('quality_smooth') },
         { value: 'compat', label: i18n.t('quality_compat') }
       ], s.qualityTier || 'auto', function (value) { saveSettings({ qualityTier: value }); })));
-    sec.appendChild(row(i18n.t('default_bitrate'), '',
-      numberInput(s.defaultBitrate, { min: '100000', step: '100000' }, function (value) { saveSettings({ defaultBitrate: value || '8000000' }); })));
-    sec.appendChild(row(i18n.t('default_fps'), '',
-      numberInput(s.defaultFps, { min: '1', max: '240' }, function (value) { saveSettings({ defaultFps: value || '60' }); })));
+    const bitratePresets = ['1000000', '2000000', '4000000', '8000000', '12000000', '16000000', '24000000'];
+    const bitrateInput = numberInput(s.defaultBitrate, { min: '100000', step: '100000' }, function (value) { saveSettings({ defaultBitrate: value || '8000000' }); }, bitratePresets);
+    sec.appendChild(row(i18n.t('default_bitrate'), i18n.t('preset_hint'), [bitrateInput, presetChips(bitrateInput, bitratePresets)]));
+    const fpsPresets = ['15', '30', '45', '60', '90', '120'];
+    const fpsInput = numberInput(s.defaultFps, { min: '1', max: '240' }, function (value) { saveSettings({ defaultFps: value || '60' }); }, fpsPresets);
+    sec.appendChild(row(i18n.t('default_fps'), i18n.t('preset_hint'), [fpsInput, presetChips(fpsInput, fpsPresets)]));
     sec.appendChild(row(i18n.t('default_codec'), '',
       selectInput([
         { value: 'h264', label: 'H.264' },
