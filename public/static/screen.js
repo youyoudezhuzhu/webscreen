@@ -59,7 +59,7 @@
       'overlayDesc', 'overlayRetry', 'hud', 'hudFps', 'hudFpsValue', 'hudBitrate',
       'hudBitrateValue', 'hudRtt', 'hudRttValue', 'stageControls', 'btnZoomOut', 'zoomLabel',
       'btnZoomIn', 'btnZoomFit', 'actionbar', 'btnScreenshot', 'btnClipboard',
-      'btnVirtualKeyboard', 'btnFullscreenBottom', 'btnDrawerBottom', 'drawer', 'drawerBackdrop',
+      'btnVirtualKeyboard', 'btnFullscreenBottom', 'btnDrawerBottom', 'drawer', 'drawerBackdrop', 'optTransport',
       'drawerClose', 'drawerTabSettings', 'drawerTabFiles', 'drawerPaneSettings', 'drawerPaneFiles',
       'filesRoot', 'btnScreenState',
       'controlStateText', 'controlTakeBtn', 'controlReleaseBtn',
@@ -697,6 +697,30 @@
   }
 
   /* -------------------------------------------------------------- drawer */
+  function normalizeTransport(value) {
+    switch (value) {
+      case 'auto': case 'linked': case 'split': case 'noaudio': return value;
+      case 'lowlatency': return 'noaudio';
+      default: return 'auto';
+    }
+  }
+
+  function syncTransportSelect() {
+    if (!dom.optTransport) return;
+    dom.optTransport.value = normalizeTransport((state.settings || {}).transport);
+  }
+
+  function bindTransportSelect() {
+    if (!dom.optTransport) return;
+    syncTransportSelect();
+    dom.optTransport.addEventListener('change', function () {
+      const value = normalizeTransport(dom.optTransport.value);
+      state.settings = WS.settings.set({ transport: value });
+      const map = { auto: 'transport_auto3', linked: 'transport_linked', split: 'transport_split', noaudio: 'transport_noaudio' };
+      if (window.WSToast) window.WSToast(i18n.t(map[value] || 'transport_auto3') + ' — ' + i18n.t('transport_applies_next'), 'info');
+    });
+  }
+
   /* ------------------------------------------------ floating control menu */
   function clampFabTop(top) {
     return Math.max(56, Math.min((window.innerHeight || 600) - 56, top));
@@ -937,7 +961,7 @@
     dom.qFps.value = driver.max_fps !== undefined ? String(driver.max_fps) : state.settings.defaultFps;
     dom.qMaxSize.value = driver.max_size !== undefined ? String(driver.max_size) : '';
     if (dom.qCaptureMode) {
-      const mode = String(driver.capture_mode || 'standard').toLowerCase();
+      const mode = String(driver.capture_mode || 'auto').toLowerCase();
       dom.qCaptureMode.value = (mode === 'root' || mode === 'auto') ? mode : 'standard';
     }
     dom.qAudio.checked = driver.audio === undefined ? true : String(driver.audio) !== 'false';
@@ -1013,7 +1037,7 @@
             method: 'POST', body: JSON.stringify({ device_id: deviceID }), timeoutMs: 20000
           })
         : await WS.api('/api/device/capture-mode?device_id=' + encodeURIComponent(deviceID), { timeoutMs: 20000 });
-      const current = dom.qCaptureMode ? dom.qCaptureMode.value : 'standard';
+      const current = dom.qCaptureMode ? dom.qCaptureMode.value : 'auto';
       const currentLabel = i18n.t(current === 'root' ? 'capture_root' : current === 'auto' ? 'capture_auto' : 'capture_standard');
       const parts = [
         info.root_available ? i18n.t('capture_root_ok') : i18n.t('capture_root_no'),
@@ -1264,6 +1288,7 @@
     dom.btnFullscreenBottom.addEventListener('click', toggleFullscreen);
     dom.btnDrawerBottom.addEventListener('click', toggleDrawer);
     setupFabDrag();
+    bindTransportSelect();
     if (dom.stage) {
       dom.stage.addEventListener('click', function (ev) {
         if (!state.fullscreen) return;

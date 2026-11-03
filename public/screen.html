@@ -245,6 +245,28 @@
         </div>
         <div class="wb-drawer__body">
             <div class="drawer-pane" id="drawerPaneSettings" role="tabpanel">
+            <!-- transport mode: changeable while streaming (applies on reconnect) -->
+            <section class="drawer-section">
+                <div class="drawer-section__title">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="static/icons.svg#i-speed"></use>
+                    </svg>
+                    <span data-i18n="transport">传输方式</span>
+                </div>
+                <div class="drawer-row">
+                    <label class="drawer-row__label" for="optTransport" data-i18n="transport">传输方式</label>
+                    <div class="drawer-row__control">
+                        <select class="select" id="optTransport">
+                            <option value="auto" data-i18n="transport_auto3"></option>
+                            <option value="linked" data-i18n="transport_linked"></option>
+                            <option value="split" data-i18n="transport_split"></option>
+                            <option value="noaudio" data-i18n="transport_noaudio"></option>
+                        </select>
+                    </div>
+                </div>
+                <div class="field__hint" data-i18n="transport_desc"></div>
+            </section>
+
             <!-- control governance -->
             <section class="drawer-section">
                 <div class="drawer-section__title">
