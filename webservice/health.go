@@ -69,7 +69,19 @@ const (
 const (
 	maxHealthErrors     = 100
 	maxStateTransitions = 30
+	maxAuditEntries     = 300
 )
+
+// AuditEntry is one access-control relevant event (login, PIN change, control
+// handover). It is the "访问日志" required for a remote-control server: without
+// it an operator cannot tell who took control of a device or who tried to.
+type AuditEntry struct {
+	Time    time.Time `json:"time"`
+	IP      string    `json:"ip"`
+	Action  string    `json:"action"`
+	Detail  string    `json:"detail,omitempty"`
+	Success bool      `json:"success"`
+}
 
 // HealthError is one deduplicated error record. Repeated identical errors bump
 // Count instead of flooding the ring buffer and the UI (requirement: 不得日志
@@ -120,6 +132,7 @@ type healthRegistry struct {
 	errIndex map[string]*HealthError
 
 	transitions []StateTransition
+	audit       []AuditEntry
 
 	// recovery counters
 	recoveryAttempts uint64
@@ -284,6 +297,39 @@ func (h *healthRegistry) LastError() *HealthError {
 	e := h.errs[len(h.errs)-1]
 	cp := *e
 	return &cp
+}
+
+// Audit records an access-control event (bounded ring, newest last).
+func (h *healthRegistry) Audit(ip, action, detail string, success bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.audit = append(h.audit, AuditEntry{
+		Time:    time.Now(),
+		IP:      ip,
+		Action:  action,
+		Detail:  detail,
+		Success: success,
+	})
+	if len(h.audit) > maxAuditEntries {
+		h.audit = h.audit[len(h.audit)-maxAuditEntries:]
+	}
+}
+
+// RecentAudit returns up to limit audit entries, newest first.
+func (h *healthRegistry) RecentAudit(limit int) []AuditEntry {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if len(h.audit) == 0 {
+		return nil
+	}
+	if limit <= 0 || limit > len(h.audit) {
+		limit = len(h.audit)
+	}
+	out := make([]AuditEntry, 0, limit)
+	for i := len(h.audit) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, h.audit[i])
+	}
+	return out
 }
 
 func (h *healthRegistry) noteRecoveryAttempt() {

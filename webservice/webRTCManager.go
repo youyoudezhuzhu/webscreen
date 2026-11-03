@@ -102,11 +102,14 @@ type DeviceBroadcaster struct {
 	DeviceType       string
 
 	// RebuildCount counts automatic pipeline recoveries (shown in diagnostics).
-	RebuildCount  int
-	LastRebuildAt time.Time
+	RebuildCount      int
+	LastRebuildAt     time.Time
 	LastRebuildReason string
-}
 
+	// Control is the ownership state of this device (single controller /
+	// read-only / handover). Guarded by Lock.
+	Control ControlState
+}
 
 // agentConfigKey builds a comparable key of everything that shapes the driver,
 // so that a changed setting rebuilds the pipeline (SDP is per connection and
@@ -369,6 +372,11 @@ func (manager *WebRTCManager) Start(deviceIdentifier string, receiptNo uint32, a
 	// pipeline rebuild the old agent is closed, and a callback captured on it
 	// would silently drop every touch/key event for the rest of the session.
 	sub.setDataChannelCallback(func(raw []byte) error {
+		// Ownership is enforced here, on the server: hiding buttons in the UI
+		// is not a security boundary.
+		if allowed, reason := manager.AllowControl(deviceIdentifier, receiptNo); !allowed {
+			return fmt.Errorf("input rejected: %s", reason)
+		}
 		current := broadcaster.currentAgent()
 		if current == nil {
 			return fmt.Errorf("no active agent for device %s", deviceIdentifier)
@@ -877,6 +885,7 @@ func (manager *WebRTCManager) RemoveSubscriber(deviceIdentifier string, receiptN
 	delete(b.Subscribers, receiptNo)
 	remaining := len(b.Subscribers)
 	b.Lock.Unlock()
+	manager.releaseControlOfSubscriber(b, receiptNo)
 
 	if remaining > 0 {
 		manager.Unlock()

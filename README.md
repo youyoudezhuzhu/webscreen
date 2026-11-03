@@ -8,6 +8,57 @@
 
 ---
 
+## 🚀 1.4.0：从「能用的投屏工具」到「可靠的远程控制平台」
+
+这一版是一次系统性升级（审计 → 修复 → 重设计），重点不是加功能，而是**让它长期运行也靠得住、坏了能自己恢复、界面像现代桌面工作台**。
+
+### 稳定性
+
+- **统一服务状态机**：`STOPPED / STARTING / RUNNING / DEGRADED / RECOVERING / STOPPING / ERROR`，
+  由服务端唯一维护，Web UI 与 Android App 只订阅展示；**不再用 PID 是否存在判断服务好坏**。
+- **健康检查与诊断**：`/healthz`（200/503，含版本与运行时长）、`/api/status`（设备/会话/组件状态）、
+  `/api/diagnostics`（RTT、丢包、FPS、码率、编码器、Agent 帧计数、错误环、状态迁移、访问审计）。
+- **自动恢复**：视频长时间无帧 → 先请求关键帧 → 仍无帧则重建 scrcpy Agent；指数退避 2s→60s，
+  连续 5 次失败熔断冷却 2 分钟，**不会无限重试烧 CPU 或刷屏**。
+- **断线重连**：浏览器刷新/断网/切 Wi-Fi 后立即释放旧会话（PeerConnection、Track、Agent 名额），
+  重连自动恢复；最后一个观众离开后 scrcpy 会停止，不再空转。
+- **资源回收**：修复每次重建泄漏的 goroutine、失败路径泄漏的 PeerConnection、控制回调绑定旧 Agent、
+  多设备共用固定 scid/端口导致第二台设备无法串流、进程组未回收导致重连失败等问题。
+- **协议修正**：控制通道 `ACK_CLIPBOARD`/`UHID_OUTPUT` 报文解析（原实现会读错长度使控制通道假死）、
+  音频中断不再杀掉整条视频流、跳过 OpusHead 配置帧、控制消息越界 panic 修复。
+
+### 安全
+
+- **默认不再裸奔**：直接运行二进制时首次启动会**生成并持久化随机 PIN**；确实要无认证必须显式 `-no-auth`。
+- JWT 密钥持久化（重启不再强制重新登录）、PIN 恒定时间比较、失败锁定、跨站 WebSocket 拒绝、
+  不信任任意 `X-Forwarded-For`。
+- **控制权治理**：多人可控制 / 单控制者（租约 + 心跳 + 交接）/ 只读 三种模式，**服务端强制**。
+- 访问审计日志：登录、PIN 变更、控制权取得/释放。
+
+### 功能
+
+- 设备操作 API：返回/主页/多任务/电源/锁屏/音量/静音/旋转/截图/屏幕开关/设备信息。
+- 文件管理 API：浏览/上传/下载/重命名/删除/安装 APK（路径白名单 + 越界与符号链接校验）。
+- 虚拟显示器与指定应用启动：完成可行性验证并修正参数语义
+  （见 [`doc/virtual-display-feasibility.md`](doc/virtual-display-feasibility.md)）。
+
+### 部署
+
+- **fnOS FPK**：升级会「先停旧、再拉起、再用健康检查确认」；日志有上限并原地轮转；
+  端口兜底清理不再依赖永远匹配不到的 `pkill -f`；显式导出 `DATA_LIBRARY_PATH`/`HOME`。
+- **Docker**：修复 `PIN=DISABLED` 被当作 `-pin` 传入导致启动即崩的问题；运行数据持久化到卷。
+- **Android APK**：服务状态改为真实生命周期（进程退出码 + `/healthz`），不再每 2 秒扫 `/proc`；
+  前台服务与开机自启按 Android 15/16 要求修复；界面改为 Material 3 风格。
+
+### 可验证性
+
+- 新增 Go 单元测试、日志轮转断言、**无浏览器真机 E2E 客户端**（Pion 直接跑通 WebRTC 收流），
+  以及覆盖 18 项场景的回归矩阵：[`doc/test-matrix.md`](doc/test-matrix.md)。
+- 五份源码审计报告（约 4100 行，含文件:行号证据）：[`doc/audit/`](doc/audit/)。
+- 接口契约（Web UI / APK / 运维脚本共用）：[`doc/api.md`](doc/api.md)。
+
+---
+
 ## ✨ 本分支新增的功能
 
 ### 1. 飞牛 OS（fnOS）原生应用 —— 让 NAS 变成投屏服务器
@@ -76,6 +127,18 @@ NAS 装上后就是 WebScreen 服务端，通过 USB 有线 ADB 或 Wi-Fi ADB �
 
 ---
 
+## 文档索引
+
+| 文档 | 内容 |
+| --- | --- |
+| [`doc/api.md`](doc/api.md) | HTTP / WebSocket 接口契约（状态、诊断、认证、控制权、设备操作、文件管理） |
+| [`doc/fnos-fpk.md`](doc/fnos-fpk.md) | 飞牛 NAS 部署、升级、认证、日志与排障 |
+| [`doc/android-apk.md`](doc/android-apk.md) | Root 手机自托管模式 |
+| [`doc/test-matrix.md`](doc/test-matrix.md) | 回归测试矩阵（自动化 / 需真机 / 已验证 / 未验证） |
+| [`doc/virtual-display-feasibility.md`](doc/virtual-display-feasibility.md) | 虚拟显示、独立应用窗口、多窗口的可行性验证 |
+| [`doc/audit/`](doc/audit/) | 五份源码审计报告（Go 后端 / scrcpy 驱动 / 前端 / APK+FPK+CI / 参考项目对比） |
+| [`doc/dev/architecture.md`](doc/dev/architecture.md) | 架构与状态机说明 |
+
 ## 完整功能
 
 Android（基于 [scrcpy](https://github.com/Genymobile/scrcpy)）：
@@ -99,7 +162,16 @@ wget https://raw.githubusercontent.com/youyoudezhuzhu/webscreen/refs/heads/main/
 docker compose up -d
 ```
 
-默认端口 `8079`，可用 `-port 8080` 指定；支持 6 位 PIN（`-pin 555555`，默认为空）。
+默认端口 `8079`，可用 `-port 8080` 指定。认证方式：
+
+```bash
+./webscreen                 # 首次启动自动生成随机 PIN，打印在日志里并持久化到 pin.txt
+./webscreen -pin 555555     # 指定 6 位 PIN
+./webscreen -no-auth        # 显式关闭认证（危险：局域网内任何人都能控制设备）
+```
+
+其他常用参数：`-logfile <路径>`（带原地轮转，单文件 5 MiB 上限）、`-host`、`-port`、
+`-local-root`（在已 root 的 Android 设备本机运行）、`-version`。
 客户端需要支持 WebRTC（H.264 High Profile 或 H.265 Main Profile）的浏览器。
 
 ## 常见问题

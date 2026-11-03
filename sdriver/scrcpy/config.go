@@ -16,8 +16,8 @@ const (
 	// 否则 server 会以 "The server version (X) does not match the client (Y)"
 	// 直接拒绝启动 —— 表现为所有串流全部失败。换 jar 时务必同步修改此处与
 	// SCRCPY_EMBED_PATH（含下面的 //go:embed 路径）。
-	SCRCPY_VERSION            = "5.0.1"
-	SCRCPY_EMBED_PATH         = "bin/scrcpy-server-v5.0.1"
+	SCRCPY_VERSION    = "5.0.1"
+	SCRCPY_EMBED_PATH = "bin/scrcpy-server-v5.0.1"
 )
 
 //go:embed bin/scrcpy-server-v5.0.1
@@ -116,15 +116,42 @@ func ConfigDescription(opt string) []sdriver.ConfigParamDescription {
 			Name:        "resolution",
 			Type:        "string",
 			Required:    false,
-			Description: "new display resolution, e.g. 1920x1080",
+			Description: "new display resolution, e.g. 1920x1080 (empty = main display size)",
 		},
-		// {
-		// 	Name:        "start_app",
-		// 	Type:        "string",
-		// 	Required:    false,
-		// 	Options:     appList,
-		// 	Description: "package name of the app to start",
-		// },
+		{
+			Name:        "new_display_dpi",
+			Type:        "integer",
+			Required:    false,
+			Default:     420,
+			Description: "DPI of the new virtual display (scrcpy default is 160; 420 keeps phone-like density)",
+		},
+		{
+			Name:        "start_app",
+			Type:        "string",
+			Required:    false,
+			Description: "package (or package/activity) to launch in the virtual display, e.g. com.android.settings",
+		},
+		{
+			Name:        "flex_display",
+			Type:        "boolean",
+			Required:    false,
+			Default:     false,
+			Description: "resize the virtual display to follow the browser window (experimental)",
+		},
+		{
+			Name:        "keep_active",
+			Type:        "boolean",
+			Required:    false,
+			Default:     false,
+			Description: "keep the device active while a virtual display session runs",
+		},
+		{
+			Name:        "vd_system_decorations",
+			Type:        "boolean",
+			Required:    false,
+			Default:     true,
+			Description: "show system decorations (status/navigation bars) in the virtual display",
+		},
 		{
 			Name:        "no_video_codec_options",
 			Type:        "boolean",

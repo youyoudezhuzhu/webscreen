@@ -395,10 +395,37 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 		log.Println("User requested to disable video codec options, ignoring all codec options.")
 	}
 	if config["new_display"] == "true" {
-		options["new_display"] = fmt.Sprintf("%s/%d", config["resolution"], max_fps)
-		// options["start_app"] = config["start_app"]
-		log.Printf("Using new virtual display with resolution %s and max_fps %d", config["resolution"], max_fps)
-		// log.Printf("start_app: %s", config["start_app"])
+		// scrcpy's --new-display format is "[<width>x<height>][/<dpi>]".
+		// This used to be built from max_fps, i.e. "1080x2400/60" was sent as a
+		// 60 dpi display (unusably large UI) and an empty max_fps made the
+		// server abort while parsing. DPI is now an explicit setting.
+		dpi := 420
+		if v, err := strconv.Atoi(config["new_display_dpi"]); err == nil && v > 0 {
+			dpi = v
+		}
+		res := strings.TrimSpace(config["resolution"])
+		if res == "" {
+			// Empty size => use the main display size. The "/<dpi>" form must be
+			// used because the argv builder drops empty values entirely.
+			options["new_display"] = fmt.Sprintf("/%d", dpi)
+		} else if strings.Contains(res, "x") {
+			options["new_display"] = fmt.Sprintf("%s/%d", res, dpi)
+		} else {
+			log.Printf("[scrcpy] ignoring invalid new_display resolution %q (expected <width>x<height>)", res)
+			options["new_display"] = fmt.Sprintf("/%d", dpi)
+		}
+		log.Printf("[scrcpy] creating virtual display: new_display=%q", options["new_display"])
+
+		// Optional virtual-display switches (all supported by scrcpy 5.0.1).
+		if config["flex_display"] == "true" {
+			options["flex_display"] = "true"
+		}
+		if config["keep_active"] == "true" {
+			options["keep_active"] = "true"
+		}
+		if config["vd_system_decorations"] == "false" {
+			options["vd_system_decorations"] = "false"
+		}
 	}
 
 	if da.localMode {
@@ -474,6 +501,17 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 	}
 
 	listener.Close()
+
+	// "--start-app" is not a server option: the scrcpy client sends it as a
+	// control message after the session is up. Do the same here so that a
+	// virtual display can be populated with a specific app.
+	if startApp := strings.TrimSpace(config["start_app"]); startApp != "" && da.controlConn != nil {
+		if err := da.SendStartApp(startApp); err != nil {
+			log.Printf("[scrcpy] start app %q failed: %v", startApp, err)
+		} else {
+			log.Printf("[scrcpy] requested start of app %q", startApp)
+		}
+	}
 
 	// 甜点值
 	if da.videoConn != nil {

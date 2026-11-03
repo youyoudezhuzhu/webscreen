@@ -47,6 +47,16 @@ Error: app-center request POST /app-center/v1/install/task failed: {"code":10236
 
 设备自定义名称、无线地址等数据存放在 `$TRIM_PKGVAR`，**升级/重装不会丢失**。
 
+升级链路（1.4.0 起）：
+
+1. `upgrade_init`：**先停服务**（`cmd/main stop` + 按端口兜底 kill + 删 PID），否则旧进程占用端口，
+   新进程 bind 失败 —— 表现为「升级了但功能没变」；
+2. 替换 `app/`（二进制与前端），数据目录不动；
+3. `upgrade_callback`：修正权限 → **重新拉起服务** → 轮询 `/healthz` 确认真的起来了，
+   失败会写错误到 `$TRIM_TEMP_LOGFILE` 并以非 0 退出（不会静默假装成功）。
+
+升级后请务必用 `/healthz` 的 `version` 字段确认运行的是新版本。
+
 ## 3. 运行、停止与端口
 
 | 项目 | 说明 |
@@ -55,7 +65,35 @@ Error: app-center request POST /app-center/v1/install/task failed: {"code":10236
 | 默认端口 | **8079**（可用应用设置项 `webscreen_port` 覆盖；改后 `config_callback` 会自动重启应用生效） |
 | 启动 | 应用中心「启动」，或 `cmd/main start`：先确保 adb server 在跑，再以自身 bin 目录为工作目录启动 webscreen |
 | 停止 | 应用中心「停止」，或 `cmd/main stop`：SIGTERM → 兜底 SIGKILL，清理 webscreen 与残留 `scrcpy.Server`；**仅当 adb server 是本应用启动的**（`$TRIM_PKGVAR/adb-started-by-app` 标记）才关闭它，避免影响 NAS 上其它使用 adb 的程序 |
-| 状态 | `cmd/main status`：运行返回 0，停止返回 3 |
+| 状态 | `cmd/main status`：**以 `/healthz` 健康检查为准**——健康检查通过返回 0，否则返回 3 |
+| 健康检查 | `http://127.0.0.1:8079/healthz`：返回 `state`/`version`/`uptime`，200=可用、503=不可用 |
+| 诊断接口 | `/api/status`（状态/设备/会话/组件）、`/api/diagnostics`（RTT/丢包/FPS/编码器/Agent/错误/审计日志） |
+| 运行版本 | `curl -s http://127.0.0.1:8079/healthz \| grep version` —— 升级后先看这里，确认新版本真的在跑 |
+
+## 3.1 安全与认证（1.4.0 起）
+
+- 首次安装后默认 **无认证模式**：控制台会显示醒目风险提示，任何人都能访问 `http://<NAS>:8079` 并控制设备。
+- 启用方式：控制台「设置 → 安全」输入 6 位 PIN → 保存。PIN 会写入
+  `$TRIM_PKGVAR/pin.txt`（权限 0600），**重启/升级后自动继续生效**，无需重新配置。
+- 也可以在 fnOS 应用设置里配置环境变量 `webscreen_pin`（优先级高于 `pin.txt`）。
+- JWT 会话密钥持久化在 `$TRIM_PKGVAR/jwt.key`：服务重启不会把所有人踢下线。
+- 登录失败 5 次锁定该 IP 10 分钟；`/api/diagnostics` 的 `audit_log` 记录登录与 PIN 变更。
+- 反向代理场景：默认**不信任** `X-Forwarded-For`（防伪造 IP 绕过锁定）；如确实经代理访问，
+  在应用环境变量里设置 `webscreen_trusted_proxies=<CIDR>`（例如 `127.0.0.1/32`）。
+- 跨站 WebSocket 默认拒绝（防「任意网页接管设备」）；如确有特殊反代需求可设
+  `webscreen_allow_any_origin=1`，但不建议。
+
+## 3.2 日志
+
+| 文件 | 写入方 | 轮转 |
+| --- | --- | --- |
+| `$TRIM_PKGVAR/webscreen.log` | webscreen 服务（`-logfile` 参数） | ✅ 服务自身原地轮转：单文件 5 MiB 上限，超限保留尾部 1 MiB |
+| `$TRIM_PKGVAR/info.log` | 生命周期脚本 | ✅ 启动/停止/升级时原地裁剪（同一套 5 MiB / 1 MiB 规则） |
+
+- 轮转是**原地重写**（同一 inode），不会有「改了名但进程还在写旧文件」的丢日志问题。
+- 排障顺序：`/healthz` 看状态与版本 → `/api/status` 看哪个组件异常 → `/api/diagnostics` 看错误与指标 → 再看日志。
+- 启动成功与否**不再以 PID 判定**：`cmd/main start` 会轮询 `/healthz`（最多 20 秒），
+  超时则说明启动失败并把最后 30 行日志写进 `info.log`。
 
 ## 4. 设备管理
 

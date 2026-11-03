@@ -234,7 +234,39 @@
 
 ---
 
-## 7. 状态码约定
+## 7. 控制权治理（单控制者 / 只读 / 交接）
+
+控制权限**在服务端强制**（只藏按钮不是安全边界）。默认 `multi`（历史行为：所有观众可操作），
+可切换为 `single`（单控制者，租约 45 秒，15 秒心跳续租）或 `readonly`（只读）。
+
+`device_identifier` 与 `receipt` 来自 `/screen/ws` 的 `webrtc_init` / `webrtc_metainfo` 响应。
+
+| 方法 | 路径 | 请求 | 说明 |
+|---|---|---|---|
+| GET | `/api/control/state` | query: `device_identifier`, `receipt` | 当前归属状态 |
+| POST | `/api/control/mode` | `{"device_identifier":"...","mode":"multi\|single\|readonly"}` | 切换策略 |
+| POST | `/api/control/take` | `{"device_identifier":"...","receipt":N,"force":false}` | 取得控制权；`force=true` 抢占 |
+| POST | `/api/control/release` | `{"device_identifier":"...","receipt":N}` | 释放控制权 |
+| POST | `/api/control/heartbeat` | `{"device_identifier":"...","receipt":N}` | 续租（建议 15s 一次） |
+
+状态响应：
+```json
+{
+  "mode": "single", "has_controller": true, "controller_receipt": 3,
+  "since": "...", "expires_at": "...", "lease_ttl_seconds": 45,
+  "your_receipt": 3, "is_controller": true, "can_control": true,
+  "reason": "", "renew_seconds": 15
+}
+```
+
+- `single` 模式下：第一个发送输入的会话自动取得控制权；其余会话的输入会被服务端拒绝（`409`）。
+- 租约到期（关闭标签页/断网）自动释放，别人可接管，无需等待服务端清理。
+- 控制者断开时立即释放租约。
+- `/api/diagnostics` 的 `audit_log` 记录登录、PIN 变更、控制权取得/释放等访问日志。
+
+---
+
+## 8. 状态码约定
 
 | 码 | 含义 |
 |---|---|

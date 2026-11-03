@@ -76,6 +76,7 @@ func (wm *WebMaster) handleUnlock(c *gin.Context) {
 		if left < 0 {
 			left = 0
 		}
+		wm.health.Audit(sIP, "auth.login", "incorrect PIN", false)
 		c.JSON(200, gin.H{"result": "failed", "message": "Incorrect PIN", "leftTries": left})
 		return
 	}
@@ -90,6 +91,7 @@ func (wm *WebMaster) handleUnlock(c *gin.Context) {
 	wm.unlockMu.Lock()
 	delete(wm.UnlockAttemptRecords, sIP)
 	wm.unlockMu.Unlock()
+	wm.health.Audit(sIP, "auth.login", "PIN accepted", true)
 	c.JSON(200, gin.H{"result": "success", "message": "Unlocked", "token": token})
 }
 
@@ -141,6 +143,7 @@ func (wm *WebMaster) handleSetPIN(c *gin.Context) {
 			return
 		}
 		wm.SetPIN(req.PIN)
+		wm.health.Audit(c.ClientIP(), "auth.pin", "PIN set", true)
 		c.JSON(http.StatusOK, gin.H{"result": "success", "enabled": true})
 		return
 	}
@@ -152,6 +155,7 @@ func (wm *WebMaster) handleSetPIN(c *gin.Context) {
 	}
 	wm.SetPIN("")
 	log.Printf("[auth] authentication disabled via API by %s", c.ClientIP())
+	wm.health.Audit(c.ClientIP(), "auth.pin", "authentication disabled", true)
 	c.JSON(http.StatusOK, gin.H{
 		"result":  "success",
 		"enabled": false,

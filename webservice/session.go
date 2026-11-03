@@ -15,16 +15,16 @@ const videoStallThreshold = 6 * time.Second
 
 // DeviceStreamSnapshot is the diagnostic view of one device's media pipeline.
 type DeviceStreamSnapshot struct {
-	DeviceIdentifier string             `json:"device_identifier"`
-	DeviceID         string             `json:"device_id"`
-	DeviceType       string             `json:"device_type"`
-	Subscribers      int                `json:"subscribers"`
-	CodecKey         string             `json:"codec_key"`
-	RebuildCount     int                `json:"rebuild_count"`
-	LastRebuildAt    time.Time          `json:"last_rebuild_at,omitempty"`
-	LastRebuildReason string            `json:"last_rebuild_reason,omitempty"`
-	Agent            *AgentStatsView    `json:"agent,omitempty"`
-	State            string             `json:"state"` // IDLE | OK | STALLED | DEAD
+	DeviceIdentifier  string          `json:"device_identifier"`
+	DeviceID          string          `json:"device_id"`
+	DeviceType        string          `json:"device_type"`
+	Subscribers       int             `json:"subscribers"`
+	CodecKey          string          `json:"codec_key"`
+	RebuildCount      int             `json:"rebuild_count"`
+	LastRebuildAt     time.Time       `json:"last_rebuild_at,omitempty"`
+	LastRebuildReason string          `json:"last_rebuild_reason,omitempty"`
+	Agent             *AgentStatsView `json:"agent,omitempty"`
+	State             string          `json:"state"` // IDLE | OK | STALLED | DEAD
 }
 
 // AgentStatsView mirrors streamAgent.AgentStats without importing the package

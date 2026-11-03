@@ -107,9 +107,9 @@ type Manager struct {
 	// caches are guarded by cacheMu (not mu): they are filled by adb lookups
 	// that must never run while the registry lock is held, otherwise one slow
 	// or hung device blocks the whole device-management UI.
-	cacheMu     sync.Mutex
-	hwCache     map[string]string // serial -> 硬件序列号
-	nameCache   map[string]string // serial -> 自动名称
+	cacheMu   sync.Mutex
+	hwCache   map[string]string // serial -> 硬件序列号
+	nameCache map[string]string // serial -> 自动名称
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -134,12 +134,12 @@ func GetManager() *Manager {
 
 func newManager() *Manager {
 	m := &Manager{
-		devices:     make(map[string]*ManagedDevice),
-		stateFile:   filepath.Join(dataDir(), "devices.json"),
-		wifiTargets: make(map[string]string),
-		lastResult:  make(map[string]string),
-		hwCache:     make(map[string]string),
-		nameCache:   make(map[string]string),
+		devices:       make(map[string]*ManagedDevice),
+		stateFile:     filepath.Join(dataDir(), "devices.json"),
+		wifiTargets:   make(map[string]string),
+		lastResult:    make(map[string]string),
+		hwCache:       make(map[string]string),
+		nameCache:     make(map[string]string),
 		stopCh:        make(chan struct{}),
 		lastReconnect: make(map[string]time.Time),
 	}

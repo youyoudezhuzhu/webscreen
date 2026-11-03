@@ -95,17 +95,17 @@ type ConfigView struct {
 
 // DeviceDiagnostic merges the ADB registry entry with its pipeline state.
 type DeviceDiagnostic struct {
-	Serial      string `json:"serial"`
-	Name        string `json:"name"`
-	AutoName    string `json:"auto_name,omitempty"`
-	Status      string `json:"status"`
-	RawState    string `json:"raw_state,omitempty"`
-	Transport   string `json:"transport,omitempty"`
-	Address     string `json:"address,omitempty"`
-	WiFiAddr    string `json:"wifi_addr,omitempty"`
-	Streaming   bool   `json:"streaming"`
-	LastSeen    string `json:"last_seen,omitempty"`
-	Pipeline    *DeviceStreamSnapshot `json:"pipeline,omitempty"`
+	Serial    string                `json:"serial"`
+	Name      string                `json:"name"`
+	AutoName  string                `json:"auto_name,omitempty"`
+	Status    string                `json:"status"`
+	RawState  string                `json:"raw_state,omitempty"`
+	Transport string                `json:"transport,omitempty"`
+	Address   string                `json:"address,omitempty"`
+	WiFiAddr  string                `json:"wifi_addr,omitempty"`
+	Streaming bool                  `json:"streaming"`
+	LastSeen  string                `json:"last_seen,omitempty"`
+	Pipeline  *DeviceStreamSnapshot `json:"pipeline,omitempty"`
 }
 
 // DiagnosticsReport is the contract for GET /api/diagnostics: everything an
@@ -122,6 +122,7 @@ type DiagnosticsReport struct {
 	Errors      []HealthError          `json:"errors"`
 	Transitions []StateTransition      `json:"transitions"`
 	ADBEvents   []android.Event        `json:"adb_events,omitempty"`
+	AuditLog    []AuditEntry           `json:"audit_log,omitempty"`
 }
 
 func (wm *WebMaster) isLocalRoot() bool { return utils.IsLocalRootMode() }
@@ -326,15 +327,16 @@ func (wm *WebMaster) buildDiagnostics() DiagnosticsReport {
 	}
 
 	rep := DiagnosticsReport{
-		Status:      status,
-		Build:       build,
-		Runtime:     collectRuntimeStats(),
-		Config:      cfg,
-		Devices:     devices,
-		Pipelines:   pipelines,
-		Sessions:    wm.WebRTCManager.SnapshotSessions(),
-		Errors:      wm.health.RecentErrors(50),
-		ADBEvents:   wm.adbEvents(50),
+		Status:    status,
+		Build:     build,
+		Runtime:   collectRuntimeStats(),
+		Config:    cfg,
+		Devices:   devices,
+		Pipelines: pipelines,
+		Sessions:  wm.WebRTCManager.SnapshotSessions(),
+		Errors:    wm.health.RecentErrors(50),
+		ADBEvents: wm.adbEvents(50),
+		AuditLog:  wm.health.RecentAudit(80),
 	}
 	wm.health.mu.RLock()
 	rep.Transitions = append(rep.Transitions, wm.health.transitions...)

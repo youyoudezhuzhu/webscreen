@@ -171,6 +171,13 @@ func (wm *WebMaster) setRouter() {
 		api.POST("/session/stats", wm.handleSessionStats)
 		api.POST("/session/keyframe", wm.handleRequestKeyFrame)
 
+		// 控制权治理：单控制者 / 只读 / 控制权交接
+		api.GET("/control/state", wm.handleControlState)
+		api.POST("/control/mode", wm.handleSetControlMode)
+		api.POST("/control/take", wm.handleTakeControl)
+		api.POST("/control/release", wm.handleReleaseControl)
+		api.POST("/control/heartbeat", wm.handleControlHeartbeat)
+
 		// 认证管理：登出、设置/修改 PIN
 		api.POST("/auth/logout", wm.handleLogout)
 		api.POST("/auth/pin", wm.handleSetPIN)

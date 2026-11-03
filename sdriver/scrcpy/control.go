@@ -2,7 +2,9 @@ package scrcpy
 
 import (
 	"encoding/binary"
+	"fmt"
 	"log"
+	"strings"
 	"webscreen/sdriver"
 )
 
@@ -256,6 +258,33 @@ func (da *ScrcpyDriver) SendUHIDDestroyEvent(e *sdriver.UHIDDestroyEvent) {
 	if err != nil {
 		log.Printf("Error sending uhid destroy event: %v\n", err)
 	}
+}
+
+// SendStartApp asks the device to launch an app (or an app activity).
+//
+// Wire format (scrcpy 5.0.1, ControlMessageReader.parseStartApp):
+//
+//	[type 1][name length 1][UTF-8 name]
+//
+// name is either "package" or "package/activity".
+func (da *ScrcpyDriver) SendStartApp(name string) error {
+	if da.controlConn == nil {
+		return fmt.Errorf("control channel is not available")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("empty app name")
+	}
+	payload := []byte(name)
+	if len(payload) > 255 {
+		payload = payload[:255]
+	}
+	buf := make([]byte, 2+len(payload))
+	buf[0] = TYPE_START_APP
+	buf[1] = byte(len(payload))
+	copy(buf[2:], payload)
+	_, err := da.controlConn.Write(buf)
+	return err
 }
 
 func (da *ScrcpyDriver) KeyFrameRequest() error {

@@ -42,7 +42,10 @@ func NewRotatingFileWriterSize(path string, maxBytes, keepBytes int64) (*Rotatin
 	if keepBytes <= 0 || keepBytes >= maxBytes {
 		keepBytes = maxBytes / 5
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	// O_RDWR (not O_WRONLY): rotation rewrites the file in place and therefore
+	// has to read the tail back. With O_WRONLY the Read fails with EBADF and the
+	// file would grow without bound.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o640)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +72,9 @@ func (w *RotatingFileWriter) Write(p []byte) (int, error) {
 	}
 	if w.written+int64(len(p)) > w.max {
 		if err := w.rotateLocked(); err != nil {
-			// Never lose the log line because rotation failed.
-			_ = err
+			// Never lose the log line because rotation failed, but make the
+			// failure visible instead of silently growing forever.
+			fmt.Fprintf(os.Stderr, "webscreen: log rotation failed for %s: %v\n", w.path, err)
 		}
 	}
 	n, err := w.file.Write(p)

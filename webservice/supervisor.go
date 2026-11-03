@@ -32,9 +32,9 @@ type deviceRecovery struct {
 // agentSupervisor watches every device pipeline and applies graduated
 // recovery:
 //
-//	1. no frames but agent alive  -> request a key frame (cheap)
-//	2. still no frames            -> rebuild the scrcpy agent
-//	3. rebuild keeps failing      -> back off exponentially, then cool down
+//  1. no frames but agent alive  -> request a key frame (cheap)
+//  2. still no frames            -> rebuild the scrcpy agent
+//  3. rebuild keeps failing      -> back off exponentially, then cool down
 //
 // The browser sessions are never torn down by the supervisor: a browser
 // refresh keeps its negotiated tracks and just gets frames again.
