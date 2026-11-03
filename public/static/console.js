@@ -965,16 +965,57 @@
     return '/api/device/configDescription?device_type=' + encodeURIComponent(type) +
       '&device_id=' + encodeURIComponent(dev.serial);
   }
-  // Presets for the numeric/text config fields. The input stays free-form
-  // (datalist only suggests values), so manual values keep working.
-  const CFG_PRESETS = {
-    video_bit_rate: ['1M', '2M', '4M', '8M', '12M', '16M', '24M'],
-    max_fps: ['15', '30', '45', '60', '90', '120'],
-    max_size: ['720', '1024', '1280', '1440', '1920', '2560'],
-    new_display_dpi: ['120', '160', '240', '320', '420', '480'],
-    resolution: ['540x960', '720x1280', '1080x1920', '1080x2400', '1440x3200'],
-    video_codec_options: ['profile=1', 'profile=4', 'profile=8', 'level=102', 'max-bframes=0']
-  };
+  // Presets for the numeric/text config fields. Each preset is offered through a
+  // combo box: click ▾ to expand, or keep typing a custom value.
+  function deviceResolution(serial) {
+    const dev = (state.devices || []).filter(function (d) { return d && d.serial === serial; })[0];
+    let res = (dev && dev.resolution) || '';
+    // The device list from ADB has no resolution; the ops/info call does.
+    const cached = state.infoCache && state.infoCache.get ? state.infoCache.get(serial) : null;
+    if (cached && cached.data && cached.data.resolution) res = cached.data.resolution;
+    const m = String(res || '').match(/(\d+)\s*[x×]\s*(\d+)/);
+    return m ? { w: Number(m[1]), h: Number(m[2]) } : null;
+  }
+
+  function paramPresets(param, serial) {
+    function simple(list) {
+      return list.map(function (v) { return { value: v, label: v }; });
+    }
+    switch (param.name) {
+      case 'video_bit_rate': return simple(['1M', '2M', '4M', '8M', '12M', '16M', '24M']);
+      case 'max_fps': return simple(['15', '30', '45', '60', '90', '120']);
+      case 'new_display_dpi': return simple(['120', '160', '240', '320', '420', '480']);
+      case 'video_codec_options': return simple(['profile=1', 'profile=4', 'profile=8', 'level=102', 'max-bframes=0']);
+      case 'resolution':
+        return ['540x960', '720x1280', '1080x1920', '1080x2400', '1440x3200'].map(function (v) {
+          return { value: v, label: v.replace('x', '×') };
+        });
+      case 'max_size': {
+        // "最大尺寸" caps the longest edge. Show the presets as the resulting
+        // 宽×高 for the selected device so the row reads like a resolution,
+        // while the value itself stays the scrcpy max_size number.
+        const r = deviceResolution(serial);
+        if (!r) {
+          return [{ value: '0', label: i18n.t('original_unlimited') }]
+            .concat(['720', '1024', '1280', '1440', '1920', '2560'].map(function (v) {
+              return { value: v, label: v + 'px' };
+            }));
+        }
+        const long = Math.max(r.w, r.h);
+        const short = Math.min(r.w, r.h);
+        const out = [{ value: '0', label: i18n.t('original_unlimited') }];
+        [0.8, 2 / 3, 0.5, 1 / 3].forEach(function (ratio) {
+          const L = Math.round(long * ratio);
+          const S = Math.round(short * ratio);
+          const pair = (r.w <= r.h ? S + '×' + L : L + '×' + S);
+          out.push({ value: String(L), label: pair });
+        });
+        return out;
+      }
+      default: return null;
+    }
+  }
+
   const CFG_OPTION_LABELS = {
     capture_mode: { standard: 'capture_standard', root: 'capture_root', auto: 'capture_auto' },
     video_codec: { h264: null, h265: null }
@@ -986,7 +1027,7 @@
     return translated === key ? (param.description || '') : translated;
   }
 
-  function makeField(param, currentValue) {
+  function makeField(param, currentValue, serial) {
     const field = document.createElement('div');
     field.className = 'field';
     if (param.type !== 'boolean') {
@@ -1040,41 +1081,18 @@
       const value = currentValue === undefined || currentValue === null ? param.default : currentValue;
       input.value = value === undefined || value === null ? '' : String(value);
       if (param.default !== undefined && param.default !== null) input.placeholder = String(param.default);
-      const presets = CFG_PRESETS[param.name];
+      const presets = paramPresets(param, serial);
       if (presets && presets.length) {
-        const listId = 'cfg-presets-' + param.name + '-' + Math.random().toString(36).slice(2, 8);
-        const list = document.createElement('datalist');
-        list.id = listId;
-        presets.forEach(function (v) {
-          const o = document.createElement('option');
-          o.value = String(v);
-          list.appendChild(o);
-        });
-        input.setAttribute('list', listId);
-        field.appendChild(list);
-        const chips = document.createElement('div');
-        chips.className = 'preset-chips';
-        presets.forEach(function (v) {
-          const chip = document.createElement('button');
-          chip.type = 'button';
-          chip.className = 'chip chip--xs';
-          chip.textContent = String(v);
-          chip.addEventListener('click', function () {
-            input.value = String(v);
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-          });
-          chips.appendChild(chip);
-        });
-        field.appendChild(chips);
+        field.appendChild(WS.combo(input, presets));
+      } else {
+        field.appendChild(input);
       }
-      field.appendChild(input);
     }
     const descText = cfgDescription(param);
     if (descText) {
       const hint = document.createElement('div');
       hint.className = 'field__hint';
-      const presets = CFG_PRESETS[param.name];
+      const presets = paramPresets(param, serial);
       hint.textContent = presets && presets.length ? descText + ' · ' + i18n.t('preset_hint') : descText;
       field.appendChild(hint);
     }
@@ -1131,6 +1149,9 @@
         if (results[0].status === 'rejected') throw results[0].reason;
         dynamicSchema = normalizeSchema(results[0].value);
         if (results[1].status === 'fulfilled') universalSchema = normalizeSchema(results[1].value);
+        // Resolution is only known from ops/info; fetch it before rendering so
+        // the "最大尺寸" presets show real 宽×高 values.
+        await ensureDeviceInfo(dev).catch(function () { return null; });
         renderForm();
         schemaLoaded = true;
         if (saveBtn) saveBtn.removeAttribute('disabled');
@@ -1155,7 +1176,7 @@
       dynamicSchema.forEach(function (param) {
         if (!param || !param.name) return;
         const current = cfg.driver_config ? cfg.driver_config[param.name] : undefined;
-        const field = makeField(param, current);
+        const field = makeField(param, current, serial);
         inputs['driver:' + param.name] = field.querySelector('input, select');
         dynamicParams.push(param);
         driverGrid.appendChild(field);
@@ -1172,7 +1193,7 @@
         universalSchema.forEach(function (param) {
           if (!param || !param.name) return;
           if (param.name === 'websocket_instead_of_webrtc') return;
-          const field = makeField(param, cfg[param.name]);
+          const field = makeField(param, cfg[param.name], serial);
           inputs['uni:' + param.name] = field.querySelector('input, select');
           universalParams.push(param);
           uniGrid.appendChild(field);

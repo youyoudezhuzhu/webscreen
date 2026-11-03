@@ -180,6 +180,7 @@
 
     loadDeviceInfo();
     loadConfigSchema();
+    setupQualityCombos();
     refreshCaptureMode(false);
     startSession();
     loadControlState(true);
@@ -786,6 +787,50 @@
     dom.qLowLatency.checked = state.settings.lowLatency !== false;
     dom.qCompat.checked = !!state.settings.compatMode;
     updatePresetChips();
+  }
+
+  // ---------------------------------------------------- quality combos
+  function wrapQualityCombo(input, options) {
+    if (!input || input.dataset.comboReady === '1' || !options || !options.length) return;
+    input.dataset.comboReady = '1';
+    const parent = input.parentNode;
+    const wrap = WS.combo(input, options);
+    parent.appendChild(wrap);
+  }
+
+  function qualityResolutionPresets(serial) {
+    return WS.api('/api/device/ops/info?device_id=' + encodeURIComponent(serial), { timeoutMs: 6000 })
+      .then(function (info) {
+        const m = String((info && info.resolution) || '').match(/(\d+)\s*[x×]\s*(\d+)/);
+        if (!m) return null;
+        const w = Number(m[1]), h = Number(m[2]);
+        const long = Math.max(w, h), short = Math.min(w, h);
+        const out = [{ value: '0', label: i18n.t('original_unlimited') }];
+        [0.8, 2 / 3, 0.5, 1 / 3].forEach(function (ratio) {
+          const L = Math.round(long * ratio), S = Math.round(short * ratio);
+          out.push({ value: String(L), label: (w <= h ? S + '×' + L : L + '×' + S) });
+        });
+        return out;
+      })
+      .catch(function () { return null; });
+  }
+
+  function setupQualityCombos() {
+    wrapQualityCombo(dom.qBitrate, ['1M', '2M', '4M', '8M', '12M', '16M', '24M'].map(function (v) {
+      return { value: v, label: v };
+    }));
+    wrapQualityCombo(dom.qFps, ['15', '30', '45', '60', '90', '120'].map(function (v) {
+      return { value: v, label: v + ' fps' };
+    }));
+    const serial = (state.parsed && state.parsed.deviceID) || (state.config && state.config.device_id) || '';
+    const fallback = [{ value: '0', label: i18n.t('original_unlimited') }]
+      .concat(['720', '1024', '1280', '1440', '1920', '2560'].map(function (v) {
+        return { value: v, label: v + 'px' };
+      }));
+    if (!serial) { wrapQualityCombo(dom.qMaxSize, fallback); return; }
+    qualityResolutionPresets(serial).then(function (presets) {
+      wrapQualityCombo(dom.qMaxSize, presets && presets.length ? presets : fallback);
+    });
   }
 
   function updatePresetChips() {

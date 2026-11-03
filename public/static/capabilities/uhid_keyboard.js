@@ -74,9 +74,15 @@
   }
 
   function ensureDevice() {
+    // Remote (WebSocket transport) sessions have no data channel; the create
+    // packet can travel over the signalling socket instead.
+    if (!(P.transportOpen ? P.transportOpen() : !!P.orderedChannel())) return false;
     const ch = P.orderedChannel();
-    if (!ch) return false;
-    if (ch !== boundChannel) { boundChannel = ch; created = false; }
+    if (ch) {
+      if (ch !== boundChannel) { boundChannel = ch; created = false; }
+    } else {
+      boundChannel = null;
+    }
     if (created) return true;
     if (!P.sendOrdered(P.uhidCreatePacket(UHID_ID, UHID_NAME, DESCRIPTOR, VENDOR, PRODUCT))) return false;
     created = true;

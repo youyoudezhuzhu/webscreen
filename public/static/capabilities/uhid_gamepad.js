@@ -44,9 +44,13 @@
   }
 
   function ensureDevice() {
+    if (!(P.transportOpen ? P.transportOpen() : !!P.orderedChannel())) return false;
     const ch = P.orderedChannel();
-    if (!ch) return false;
-    if (ch !== boundChannel) { boundChannel = ch; created = false; }
+    if (ch) {
+      if (ch !== boundChannel) { boundChannel = ch; created = false; }
+    } else {
+      boundChannel = null;
+    }
     if (created) return true;
     P.sendOrdered(P.uhidDestroyPacket(UHID_ID));
     if (!P.sendOrdered(P.uhidCreatePacket(UHID_ID, UHID_NAME, DESCRIPTOR, VENDOR, PRODUCT))) return false;

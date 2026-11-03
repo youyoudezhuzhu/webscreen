@@ -291,6 +291,54 @@
     return toastRoot;
   }
 
+  /**
+   * combo(input, options) — wrap an input with a dropdown of presets.
+   * The user can pick a preset or keep typing a custom value; clicking ▾ expands
+   * the list. options: [{ value: '...', label: '...' }]
+   */
+  function combo(input, options) {
+    const wrap = document.createElement('div');
+    wrap.className = 'combo';
+    wrap.appendChild(input);
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'combo__toggle';
+    toggle.setAttribute('aria-label', 'presets');
+    toggle.textContent = '▾';
+    const menu = document.createElement('div');
+    menu.className = 'combo__menu';
+    menu.hidden = true;
+    (options || []).forEach(function (o) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'combo__item';
+      item.textContent = String(o.label === undefined ? o.value : o.label);
+      item.addEventListener('click', function () {
+        input.value = String(o.value);
+        menu.hidden = true;
+        wrap.classList.remove('is-open');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.focus();
+      });
+      menu.appendChild(item);
+    });
+    toggle.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      menu.hidden = !menu.hidden;
+      wrap.classList.toggle('is-open', !menu.hidden);
+    });
+    document.addEventListener('click', function (ev) {
+      if (!wrap.contains(ev.target)) {
+        menu.hidden = true;
+        wrap.classList.remove('is-open');
+      }
+    });
+    wrap.appendChild(toggle);
+    wrap.appendChild(menu);
+    return wrap;
+  }
+
   function toast(message, type, opts) {
     opts = opts || {};
     ensureToastRoot();
@@ -631,7 +679,7 @@
     // theme
     theme: { current: currentThemeMode, set: setTheme, apply: applyTheme, onChange: onThemeChange },
     // HTTP / deployment base
-    api: api, apiBlob: apiBlob, ApiError: ApiError, url: url, base: BASE,
+    api: api, apiBlob: apiBlob, ApiError: ApiError, url: url, base: BASE, combo: combo,
     // feedback
     toast: toast, dialog: openDialog, closeDialog: closeDialog, confirm: confirmDialog, prompt: promptDialog,
     // logs

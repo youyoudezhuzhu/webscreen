@@ -219,6 +219,12 @@
     return window.wsTransport && ws && ws.readyState === 1 ? ws : null;
   }
 
+  /** True when input can be sent: WebRTC data channel or WebSocket transport
+   *  (remote / FN Connect mode has no data channel). */
+  function transportOpen() {
+    return !!orderedChannel() || !!wsOpen();
+  }
+
   function sendOrdered(payload) {
     const ch = orderedChannel();
     if (ch) {
@@ -328,6 +334,7 @@
     orderedChannel: orderedChannel,
     unorderedChannel: unorderedChannel,
     sendOrdered: sendOrdered,
+  transportOpen: transportOpen,
     sendUnordered: sendUnordered,
     sendDataChannelMessage: sendDataChannelMessage,
     requestKeyframe: requestKeyframe,

@@ -55,11 +55,15 @@
   }
 
   function ensureDevice() {
+    if (!(P.transportOpen ? P.transportOpen() : !!P.orderedChannel())) return false;
     const ch = P.orderedChannel();
-    if (!ch) return false;
-    if (ch !== boundChannel) {
-      boundChannel = ch;
-      created = false;
+    if (ch) {
+      if (ch !== boundChannel) {
+        boundChannel = ch;
+        created = false;
+      }
+    } else {
+      boundChannel = null;
     }
     if (created) return true;
     if (!P.sendOrdered(P.uhidDestroyPacket(UHID_ID))) { /* best effort */ }

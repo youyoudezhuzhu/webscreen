@@ -40,17 +40,25 @@
     return P.orderedChannel();
   }
 
+  function available() {
+    return P.transportOpen ? P.transportOpen() : !!P.orderedChannel();
+  }
+
   function send(payload) {
     if (!P.sendOrdered(payload)) return false;
     return true;
   }
 
   function ensureDevice() {
+    if (!available()) return false;
     const ch = channel();
-    if (!ch) return false;
-    if (ch !== boundChannel) {
-      boundChannel = ch;
-      created = false;
+    if (ch) {
+      if (ch !== boundChannel) {
+        boundChannel = ch;
+        created = false;
+      }
+    } else {
+      boundChannel = null;
     }
     if (created) return true;
     if (!send(P.uhidCreatePacket(UHID_ID, UHID_NAME, DESCRIPTOR, VENDOR, PRODUCT))) return false;
