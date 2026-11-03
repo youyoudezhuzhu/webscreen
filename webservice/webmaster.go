@@ -27,6 +27,10 @@ type WebMaster struct {
 	// WSConns []*websocket.Conn
 
 	WebRTCManager *WebRTCManager
+	// WSManager serves the WebSocket media transport (fallback for browsers
+	// that cannot reach the NAS over WebRTC, e.g. behind the fnOS FN Connect
+	// HTTP(S) relay where only WSS is available).
+	WSManager *WebSocketManager
 
 	// health is the single authoritative state/health store of the service.
 	// The UI subscribes to it through /api/status; it must never infer state
@@ -67,6 +71,7 @@ func New(config WebMasterConfig, staticFS fs.FS) *WebMaster {
 		staticFS:             staticFS,
 		UnlockAttemptRecords: make(map[string]UnlockAttemptRecord),
 		WebRTCManager:        NewWebRTCManager(),
+		WSManager:            NewWebSocketManager(),
 		health:               newHealthRegistry(),
 	}
 	wm.jwtSecret = loadOrCreateJWTSecret()

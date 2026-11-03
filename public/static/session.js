@@ -82,6 +82,17 @@
       this.starting = false;
       this.hasMeta = false;
 
+      // transport: 'webrtc' (default) | 'ws'. In auto mode a failed WebRTC
+      // connection (typical behind the fnOS FN Connect HTTP(S) relay) falls
+      // back to media over the signalling WebSocket + WebCodecs.
+      this.initialTransport = this.options.transport === 'websocket' ? 'ws' : 'webrtc';
+      this.autoTransport = !this.options.transport || this.options.transport === 'auto';
+      this.transport = this.initialTransport;
+      this.wsFallbackUsed = false;
+      this.wsPlayer = null;
+      this._wsPending = [];
+      this._hadConnected = false;
+
       this.pc = null;
       this.ws = null;
       this.dataOrdered = null;
@@ -111,6 +122,8 @@
       if (this.starting || this.state === 'connecting' || this.state === 'connected') return;
       this.deliberate = false;
       this.attempt = 0;
+      this.transport = this.initialTransport;
+      this.wsFallbackUsed = false;
       await this._connect();
     }
 
@@ -184,6 +197,12 @@
       this._setState('connecting', i18n.t('conn_connecting'));
       this._teardownTransport();
 
+      if (this.transport === 'ws') {
+        this.starting = false;
+        await this._connectWS();
+        return;
+      }
+
       try {
         if (typeof RTCPeerConnection === 'undefined' || typeof WebSocket === 'undefined') {
           this.starting = false;
@@ -215,7 +234,9 @@
             this._clearGrace();
             if (this.hasMeta) this._onConnected();
           } else if (st === 'failed') {
-            this._scheduleReconnect(i18n.t('ice_failed') + ' (' + st + ')');
+            if (!this._maybeFallbackToWS('ice ' + st)) {
+              this._scheduleReconnect(i18n.t('ice_failed') + ' (' + st + ')');
+            }
           } else if (st === 'disconnected') {
             this._clearGrace();
             this.graceTimer = setTimeout(() => {
@@ -227,7 +248,9 @@
         };
         pc.oniceconnectionstatechange = () => {
           const st = pc.iceConnectionState;
-          if (st === 'failed') this._scheduleReconnect(i18n.t('ice_failed'));
+          if (st === 'failed' && !this._maybeFallbackToWS('ice failed')) {
+            this._scheduleReconnect(i18n.t('ice_failed'));
+          }
         };
 
         const offer = await pc.createOffer();
@@ -281,14 +304,161 @@
 
         this.connectTimer = setTimeout(() => {
           if (this.hasMeta || this.destroyed) return;
-          this._scheduleReconnect(i18n.t('conn_connecting') + ' timeout');
+          if (!this._maybeFallbackToWS('webrtc connect timeout')) {
+            this._scheduleReconnect(i18n.t('conn_connecting') + ' timeout');
+          }
         }, CONNECT_TIMEOUT_MS);
       } catch (e) {
         if (window.WS) window.WS.addLog('error', 'webrtc', 'connect failed: ' + (e && e.message));
+        if (!this._maybeFallbackToWS((e && e.message) || 'webrtc exception')) {
+          this._scheduleReconnect((e && e.message) || i18n.t('conn_failed'));
+        }
+      } finally {
+        this.starting = false;
+      }
+    }
+
+    /* ------------------------------------------------ WebSocket transport */
+    _maybeFallbackToWS(reason) {
+      if (this.transport === 'ws') return false;
+      if (!this.autoTransport || this.wsFallbackUsed || this.destroyed) return false;
+      if (this._hadConnected) return false; // it worked before: a transient drop, retry WebRTC
+      this.wsFallbackUsed = true;
+      this.transport = 'ws';
+      if (window.WS) window.WS.addLog('warning', 'webrtc', 'switching to WebSocket transport: ' + reason);
+      if (this.options.onTransportNotice) {
+        try { this.options.onTransportNotice('websocket', reason); } catch (e) { /* ignore */ }
+      }
+      this._setState('connecting', i18n.t('ws_fallback_connecting'));
+      if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
+      this._teardownTransport();
+      this._connectWS();
+      return true;
+    }
+
+    async _connectWS() {
+      if (this.destroyed) return;
+      this.starting = true;
+      this.hasMeta = false;
+      this._setState('connecting', i18n.t('ws_fallback_connecting'));
+      this._teardownTransport();
+      try {
+        if (!window.WSVideoPlayer || !window.WSVideoPlayer.isSupported()) {
+          this.starting = false;
+          this._fail(i18n.t('ws_unsupported'));
+          return;
+        }
+        const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(protocol + '//' + location.host + '/screen/ws?transport=ws');
+        this.ws = ws;
+        window.ws = ws;
+        window.wsTransport = true;
+        ws.binaryType = 'arraybuffer';
+
+        ws.onopen = () => {
+          if (this.ws !== ws) return;
+          try {
+            ws.send(JSON.stringify(Object.assign({}, this.config, {
+              device_type: String(this.config.device_type),
+              device_id: String(this.config.device_id),
+              device_ip: String(this.config.device_ip),
+              device_port: String(this.config.device_port),
+              sdp: '',
+              transport: 'ws'
+            })));
+          } catch (e) {
+            this._scheduleReconnect('send failed: ' + e.message);
+          }
+        };
+        ws.onmessage = (ev) => {
+          if (this.ws !== ws) return;
+          if (typeof ev.data === 'string') {
+            let message;
+            try { message = JSON.parse(ev.data); } catch (e) { return; }
+            this._onWSControl(message);
+          } else {
+            this._onWSBinary(ev.data);
+          }
+        };
+        ws.onerror = () => {
+          if (window.WS) window.WS.addLog('warning', 'ws-media', 'signalling socket error');
+        };
+        ws.onclose = () => {
+          if (this.ws !== ws || this.deliberate || this.destroyed) return;
+          this._scheduleReconnect(i18n.t('ws_error'));
+        };
+
+        this.connectTimer = setTimeout(() => {
+          if (this.hasMeta || this.destroyed) return;
+          this._scheduleReconnect(i18n.t('ws_media_timeout'));
+        }, CONNECT_TIMEOUT_MS);
+      } catch (e) {
         this._scheduleReconnect((e && e.message) || i18n.t('conn_failed'));
       } finally {
         this.starting = false;
       }
+    }
+
+    _onWSControl(message) {
+      if (!message) return;
+      if (message.status === 'error') {
+        if (window.WS) window.WS.addLog('error', 'ws-media', (message.stage || 'ws') + ': ' + (message.message || 'error'));
+        if (this.options.onServerError) {
+          try { this.options.onServerError(message); } catch (e) { /* ignore */ }
+        }
+        if (message.stage === 'ws_start' || message.stage === 'ws_init') {
+          this._fail(message.message || message.stage);
+        } else {
+          this._scheduleReconnect(message.message || message.stage);
+        }
+        return;
+      }
+      if (message.status !== 'ok') return;
+      if (message.stage === 'webrtc_metainfo') {
+        this._setupWSPlayer();
+        const pending = this._wsPending;
+        this._wsPending = [];
+        for (let i = 0; i < pending.length; i++) {
+          if (this.wsPlayer) this.wsPlayer.push(pending[i]);
+        }
+        this._transportActive = message.transport || 'websocket';
+        this._onSignalingMessage({ data: JSON.stringify(message) });
+      }
+    }
+
+    _onWSBinary(buf) {
+      const bytes = new Uint8Array(buf);
+      if (!bytes.length) return;
+      const tag = bytes[0];
+      if (tag === 0x00) {
+        const payload = buf.slice(1);
+        if (this.wsPlayer) this.wsPlayer.push(payload);
+        else if (this._wsPending.length < 40) this._wsPending.push(payload);
+      } else if (tag === 0x01) {
+        // Control feedback (clipboard / text message) shares the same socket.
+        this._onDataMessage({ data: buf.slice(1) });
+      }
+    }
+
+    _setupWSPlayer() {
+      if (this.wsPlayer) return;
+      const self = this;
+      this.wsPlayer = new window.WSVideoPlayer(this.video, {
+        onSize: function (w, h) {
+          if (!w || !h) return;
+          self.mediaMeta = Object.assign({}, self.mediaMeta || {}, { width: w, height: h });
+          if (self.options.onMeta) {
+            try { self.options.onMeta(self.mediaMeta, self.capabilities); } catch (e) { /* ignore */ }
+          }
+        },
+        onError: function (message) {
+          if (window.WS) window.WS.addLog('error', 'ws-media', message);
+          if (self.options.onServerError) {
+            try { self.options.onServerError({ status: 'error', message: message, stage: 'ws_decode' }); } catch (e) { /* ignore */ }
+          }
+        }
+      });
+      this.wsPlayer.start();
     }
 
     _onTrack(ev) {
@@ -389,17 +559,19 @@
         this.capabilities = message.capabilities || {};
         this.mediaMeta = message.media_meta || null;
         this._applyLatency();
-        try {
-          this.pc.getReceivers().forEach((receiver) => {
-            if (receiver.track && receiver.track.kind === 'video') {
-              if (this.lowLatency === false) {
-                if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 250;
-              } else if ('jitterBufferTarget' in receiver) {
-                receiver.jitterBufferTarget = 0;
+        if (this.pc) {
+          try {
+            this.pc.getReceivers().forEach((receiver) => {
+              if (receiver.track && receiver.track.kind === 'video') {
+                if (this.lowLatency === false) {
+                  if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 250;
+                } else if ('jitterBufferTarget' in receiver) {
+                  receiver.jitterBufferTarget = 0;
+                }
               }
-            }
-          });
-        } catch (e) { /* older browsers */ }
+            });
+          } catch (e) { /* older browsers */ }
+        }
         if (this.options.onMeta) {
           try { this.options.onMeta(this.mediaMeta, this.capabilities); } catch (e) { /* ignore */ }
         }
@@ -423,6 +595,7 @@
     }
 
     _onConnected() {
+      this._hadConnected = true;
       const wasReconnecting = this.state === 'reconnecting';
       this._setState('connected', i18n.t('conn_connected'));
       if (wasReconnecting && window.WSToast) window.WSToast(i18n.t('conn_recovered'), 'success');
@@ -484,6 +657,10 @@
     /* ------------------------------------------------------------ stats */
     _startStats() {
       this._stopStats();
+      if (!this.pc) {
+        this._startWSStats();
+        return;
+      }
       this._statsTick();
       this._scheduleStats();
       if (!this._visibilityBound) {
@@ -510,6 +687,41 @@
 
     _stopStats() {
       if (this.statsTimer) { clearTimeout(this.statsTimer); this.statsTimer = null; }
+      if (this.wsStatsTimer) { clearInterval(this.wsStatsTimer); this.wsStatsTimer = null; }
+    }
+
+    _startWSStats() {
+      if (this.wsStatsTimer) return;
+      const self = this;
+      let lastFrames = 0;
+      let lastBytes = 0;
+      let lastAt = now();
+      this.wsStatsTimer = setInterval(function () {
+        if (self.destroyed || self.state !== 'connected' || !self.wsPlayer) return;
+        const t = now();
+        const dt = Math.max(0.001, (t - lastAt) / 1000);
+        const frames = self.wsPlayer.frames || 0;
+        const bytes = self.wsPlayer.bytes || 0;
+        const stats = {
+          rtt_ms: 0, jitter_ms: 0, packet_loss_percent: 0,
+          fps: Math.round(Math.max(0, (frames - lastFrames) / dt) * 10) / 10,
+          bitrate_kbps: Math.round(Math.max(0, ((bytes - lastBytes) * 8) / dt / 1000) * 10) / 10,
+          video_width: 0, video_height: 0,
+          frames_decoded: frames, frames_dropped: 0, freeze_count: 0, audio_bitrate_kbps: 0
+        };
+        if (self.mediaMeta) {
+          stats.video_width = self.mediaMeta.width || 0;
+          stats.video_height = self.mediaMeta.height || 0;
+        }
+        lastFrames = frames;
+        lastBytes = bytes;
+        lastAt = t;
+        self.stats = stats;
+        self.statsAt = Date.now();
+        if (self.options.onStats) {
+          try { self.options.onStats({ stats: stats, at: self.statsAt, posted: self.statsPosted }); } catch (e) { /* ignore */ }
+        }
+      }, STATS_INTERVAL_MS);
     }
 
     async _statsTick() {
@@ -622,6 +834,7 @@
         const ws = this.ws;
         this.ws = null;
         if (window.ws === ws) window.ws = null;
+        window.wsTransport = false;
         ws.onopen = null; ws.onmessage = null; ws.onerror = null; ws.onclose = null;
         try { ws.close(); } catch (e) { /* ignore */ }
       }
@@ -629,6 +842,12 @@
       if (this.dataUnordered) { try { this.dataUnordered.close(); } catch (e) { /* ignore */ } this.dataUnordered = null; }
       if (window.dataChannelOrdered) window.dataChannelOrdered = null;
       if (window.dataChannelUnordered) window.dataChannelUnordered = null;
+      if (this.wsPlayer) {
+        try { this.wsPlayer.destroy(); } catch (e) { /* ignore */ }
+        this.wsPlayer = null;
+      }
+      this._wsPending = [];
+      if (this._transportActive) this._transportActive = null;
       if (this.pc) {
         const pc = this.pc;
         this.pc = null;

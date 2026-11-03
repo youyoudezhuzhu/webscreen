@@ -214,16 +214,31 @@
     return ch && ch.readyState === 'open' ? ch : null;
   }
 
+  function wsOpen() {
+    const ws = window.ws;
+    return window.wsTransport && ws && ws.readyState === 1 ? ws : null;
+  }
+
   function sendOrdered(payload) {
     const ch = orderedChannel();
-    if (!ch) return false;
-    try { ch.send(payload); return true; } catch (e) { return false; }
+    if (ch) {
+      try { ch.send(payload); return true; } catch (e) { /* fall through */ }
+    }
+    // Remote / FN Connect mode: the signalling WebSocket carries input events.
+    const ws = wsOpen();
+    if (!ws) return false;
+    try { ws.send(payload); return true; } catch (e) { return false; }
   }
 
   function sendUnordered(payload) {
     const ch = unorderedChannel();
-    if (!ch) return false;
-    try { ch.send(payload); return true; } catch (e) { return false; }
+    if (ch) {
+      try { ch.send(payload); return true; } catch (e) { /* fall through */ }
+    }
+    // WebSocket is ordered, so unordered (mouse move) events ride the same link.
+    const ws = wsOpen();
+    if (!ws) return false;
+    try { ws.send(payload); return true; } catch (e) { return false; }
   }
 
   // Legacy name still used by a few capability modules.

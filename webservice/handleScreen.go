@@ -60,6 +60,17 @@ func (wm *WebMaster) handleScreenWS(c *gin.Context) {
 	// the media section impossible to populate ("RTPSender created with no
 	// codecs") and the whole connection fails, so use H.264 for this session
 	// instead of failing and telling the user nothing.
+	// Create a unique ID for one abstract device
+	deviceIdentifier := config.DeviceType + "_" + config.DeviceID + "_" + config.DeviceIP + "_" + config.DevicePort
+
+	// Remote access through the fnOS FN Connect relay can only tunnel WSS, so
+	// WebRTC media never arrives there. The same session can be served over the
+	// signalling socket instead (WebCodecs on the browser side).
+	if wsMediaRequested(config, c) {
+		wm.handleScreenWSMedia(c, conn, config, deviceIdentifier)
+		return
+	}
+
 	codecFallback := false
 	if strings.EqualFold(config.DriverConfig["video_codec"], "h265") && !sdpOffersH265(config.SDP) {
 		log.Printf("[webscreen] browser SDP does not offer H.265 (HEVC), using H.264 for this session")
@@ -69,9 +80,6 @@ func (wm *WebMaster) handleScreenWS(c *gin.Context) {
 		config.DriverConfig["video_codec"] = "h264"
 		codecFallback = true
 	}
-
-	// Create a unique ID for one abstract device
-	deviceIdentifier := config.DeviceType + "_" + config.DeviceID + "_" + config.DeviceIP + "_" + config.DevicePort
 
 	finalSDP, receiptNo, err := wm.WebRTCManager.NewSubscriber(deviceIdentifier, config.SDP, config)
 	if err != nil {

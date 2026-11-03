@@ -142,6 +142,19 @@
 判据是 **`su 1000 -c id` 是否返回 uid=1000**（不是 `adb root`，也不是 uid 0）。
 `/api/diagnostics` 的每台设备也会带 `capture_mode` 字段。
 
+### WebSocket 媒体传输（远程兼容模式）
+
+`GET /screen/ws?transport=ws`：同一 WebSocket 上完成会话建立后，服务端发送
+`{"status":"ok","transport":"websocket","stage":"webrtc_metainfo",...}`，随后用二进制帧推流：
+
+| 首字节 | 方向 | 含义 |
+| --- | --- | --- |
+| `0x00` | 服务端→浏览器 | 视频帧：`[0x00] + Annex-B H.264`（首帧含 SPS/PPS，后续可能是不带起始码的单 NAL） |
+| `0x01` | 服务端→浏览器 | 控制反馈：`[0x01] + 原始 dataChannel 反馈负载`（剪贴板/文本） |
+| — | 浏览器→服务端 | 与 DataChannel 相同的二进制输入事件包；`0x63` 请求关键帧 |
+
+该模式不支持音频（`capabilities.can_audio=false`）。
+
 ### `POST /api/session/keyframe` — 强制关键帧
 
 ```json

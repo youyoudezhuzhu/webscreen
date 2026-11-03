@@ -389,6 +389,12 @@
     const fpsPresets = ['15', '30', '45', '60', '90', '120'];
     const fpsInput = numberInput(s.defaultFps, { min: '1', max: '240' }, function (value) { saveSettings({ defaultFps: value || '60' }); }, fpsPresets);
     sec.appendChild(row(i18n.t('default_fps'), i18n.t('preset_hint'), [fpsInput, presetChips(fpsInput, fpsPresets)]));
+    sec.appendChild(row(i18n.t('transport'), i18n.t('transport_desc'),
+      selectInput([
+        { value: 'auto', label: i18n.t('transport_auto') },
+        { value: 'webrtc', label: i18n.t('transport_webrtc') },
+        { value: 'websocket', label: i18n.t('transport_websocket') }
+      ], s.transport || 'auto', function (value) { saveSettings({ transport: value }); })));
     sec.appendChild(row(i18n.t('default_codec'), '',
       selectInput([
         { value: 'h264', label: 'H.264' },

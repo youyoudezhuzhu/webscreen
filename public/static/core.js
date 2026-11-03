@@ -126,7 +126,8 @@
     defaultBitrate: '8000000',
     defaultFps: '60',
     defaultCodec: 'h264',
-    defaultAudio: true
+    defaultAudio: true,
+    transport: 'auto'
   };
   function getSettings() {
     const stored = storeGet('settings', {});

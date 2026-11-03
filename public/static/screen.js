@@ -220,6 +220,12 @@
       config: state.config,
       video: dom.remoteVideo,
       audio: dom.remoteAudio,
+      transport: (state.settings && state.settings.transport) || 'auto',
+      onTransportNotice: function (transport, reason) {
+        if (window.WS) WS.addLog('warning', 'transport', 'fallback to ' + transport + ': ' + (reason || ''));
+        if (window.WSToast) window.WSToast(i18n.t('ws_fallback_notice'), 'info');
+        state.transport = transport;
+      },
       onState: onSessionState,
       onTrack: function () {
         dom.stagePlaceholder.hidden = true;

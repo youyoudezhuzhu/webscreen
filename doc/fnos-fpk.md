@@ -145,6 +145,19 @@ GET /screen/ws -> 403
 限制：默认关闭、按设备保存；特权模式不支持 UHID（触摸/键盘/剪贴板仍可用）；
 不保证所有 Android 版本/ROM；不针对 DRM。详见 [`root-capture-feasibility.md`](root-capture-feasibility.md)。
 
+## 3.4 远程访问（FN Connect / 反向代理）
+
+WebScreen 默认用 WebRTC 传输画面，需要浏览器能直连 NAS 的 UDP/主机候选。通过
+**飞牛 FN Connect** 或仅转发 HTTP(S) 的隧道访问时，界面能加载但 WebRTC 媒体穿不过去，
+表现为"一直连接中/没有画面"。
+
+1.4.5 起会自动处理：检测到 WebRTC 建立失败后**自动切换 WebSocket 传输**（媒体走同一条
+WSS 连接，浏览器用 WebCodecs 解码），画面正常；该模式**暂不支持音频**，UI 会自动隐藏音频能力。
+也可以在「设置 → 传输方式」手动选「仅 WebSocket（远程兼容）」。
+
+要求：浏览器需支持 WebCodecs（Chrome/Edge 等桌面浏览器），且页面处于安全上下文
+（FN Connect 的 HTTPS 地址满足）。若浏览器不支持会给出明确提示，不会静默黑屏。
+
 ## 4. 设备管理
 
 统一由 `webservice/android/adbmanager.go`（ADB Manager）管理，USB 与 Wi-Fi 用同一套逻辑：

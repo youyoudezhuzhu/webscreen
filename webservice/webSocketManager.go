@@ -123,10 +123,15 @@ func (manager *WebSocketManager) ensureAgent(deviceIdentifier string, receiptNo 
 
 		go func() {
 			for event := range agent.FeedbackEvents() {
+				// Binary feedback frame: 0x01 + payload (clipboard / text message).
+				// A text message would corrupt binary payloads (invalid UTF-8).
+				frame := make([]byte, 1+len(event))
+				frame[0] = wsFrameFeedback
+				copy(frame[1:], event)
 				broadcaster.Lock.RLock()
 				for _, sub := range broadcaster.Subscribers {
 					if sub.Conn != nil {
-						sub.Conn.WriteMessage(websocket.TextMessage, event)
+						_ = sub.Conn.WriteMessage(websocket.BinaryMessage, frame)
 					}
 				}
 				broadcaster.Lock.RUnlock()
@@ -166,7 +171,15 @@ func (manager *WebSocketManager) setCleanup(conn *websocket.Conn, deviceIdentifi
 	// WSSubscriber cleanup can be invoked here or manually externally.
 }
 
-// BroadcastVideo writes raw video frames to all WS subscribers
+// WebSocket media framing: the browser must tell video frames (raw Annex-B
+// H.264) from control feedback events on the same binary channel.
+const (
+	wsFrameVideo    = 0x00
+	wsFrameFeedback = 0x01
+)
+
+// BroadcastVideo writes raw video frames to all WS subscribers.
+// Frame layout: [0x00][Annex-B H.264 payload]
 func (manager *WebSocketManager) BroadcastVideo(deviceIdentifier string, data []byte) {
 	manager.RLock()
 	broadcaster, exists := manager.broadcasters[deviceIdentifier]
@@ -179,11 +192,45 @@ func (manager *WebSocketManager) BroadcastVideo(deviceIdentifier string, data []
 	broadcaster.Lock.RLock()
 	for receiptNo, sub := range broadcaster.Subscribers {
 		if sub.Conn != nil {
-			err := sub.Conn.WriteMessage(websocket.BinaryMessage, data)
+			frame := make([]byte, 1+len(data))
+			frame[0] = wsFrameVideo
+			copy(frame[1:], data)
+			err := sub.Conn.WriteMessage(websocket.BinaryMessage, frame)
 			if err != nil {
 				log.Printf("Failed to write video to subscriber %d: %v", receiptNo, err)
 			}
 		}
 	}
 	broadcaster.Lock.RUnlock()
+}
+
+// RemoveSubscriber drops one subscriber and tears the shared agent down once the
+// last browser is gone (remote/WebSocket transport keeps no WebRTC peer that
+// would otherwise own the lifetime of the agent).
+func (manager *WebSocketManager) RemoveSubscriber(deviceIdentifier string, receiptNo uint32) {
+	manager.Lock()
+	broadcaster, exists := manager.broadcasters[deviceIdentifier]
+	if !exists {
+		manager.Unlock()
+		return
+	}
+	var agent *sagent.Agent
+	broadcaster.Lock.Lock()
+	if sub, ok := broadcaster.Subscribers[receiptNo]; ok {
+		if sub.Conn != nil {
+			_ = sub.Conn.Close()
+		}
+		delete(broadcaster.Subscribers, receiptNo)
+	}
+	if len(broadcaster.Subscribers) == 0 {
+		agent = broadcaster.Agent
+		broadcaster.Agent = nil
+		delete(manager.broadcasters, deviceIdentifier)
+	}
+	broadcaster.Lock.Unlock()
+	manager.Unlock()
+	if agent != nil {
+		log.Printf("[websocket] closing agent for device %s (no subscribers left)", deviceIdentifier)
+		agent.Close()
+	}
 }
