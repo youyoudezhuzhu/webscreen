@@ -52,16 +52,26 @@ func (wm *WebMaster) handleScreenWSMedia(c *gin.Context, conn *websocket.Conn, c
 	// Last subscriber leaving must release the agent (and the scrcpy process).
 	defer wm.WSManager.RemoveSubscriber(deviceIdentifier, receiptNo)
 
+	// Replies are queued through the subscriber's single writer: once the agent
+	// starts, media frames are written from another goroutine and a direct
+	// conn.WriteJSON here would panic ("concurrent write to websocket
+	// connection").
+	sub, _ := wm.WSManager.GetSubscriber(deviceIdentifier, receiptNo)
+
 	if err := wm.WSManager.Start(deviceIdentifier, receiptNo, config); err != nil {
 		log.Printf("[ws-media] start failed for device %s: %v", deviceIdentifier, err)
 		wm.health.RecordError(CompWebRTC, "ws media start: "+err.Error())
-		_ = conn.WriteJSON(map[string]any{"status": "error", "message": err.Error(), "stage": "ws_start"})
+		if sub != nil {
+			_ = sub.SendJSON(map[string]any{"status": "error", "message": err.Error(), "stage": "ws_start"})
+		}
 		return
 	}
 
 	agent, exists := wm.WSManager.GetAgent(deviceIdentifier)
 	if !exists {
-		_ = conn.WriteJSON(map[string]any{"status": "error", "message": "Failed to get agent", "stage": "ws_start"})
+		if sub != nil {
+			_ = sub.SendJSON(map[string]any{"status": "error", "message": "Failed to get agent", "stage": "ws_start"})
+		}
 		return
 	}
 
@@ -76,7 +86,10 @@ func (wm *WebMaster) handleScreenWSMedia(c *gin.Context, conn *websocket.Conn, c
 	}
 	log.Printf("[ws-media] serving device %s over WebSocket, capabilities: %+v", deviceIdentifier, capabilities)
 
-	if err := conn.WriteJSON(map[string]any{
+	if sub == nil {
+		return
+	}
+	if err := sub.SendJSON(map[string]any{
 		"status":            "ok",
 		"transport":         "websocket",
 		"capabilities":      capabilities,

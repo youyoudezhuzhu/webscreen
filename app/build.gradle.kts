@@ -38,7 +38,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = gitVersionCode()
-        versionName = "1.4.13"
+        versionName = "1.4.14"
     }
 
     signingConfigs {
