@@ -224,6 +224,7 @@ NAS 装上后就是 WebScreen 服务端，通过 USB 有线 ADB 或 Wi-Fi ADB �
 
 | 文档 | 内容 |
 | --- | --- |
+| [`doc/handover.md`](doc/handover.md) | **交接文档**：架构、构建、部署运维、配置、排障手册、已知限制、版本历史 |
 | [`doc/api.md`](doc/api.md) | HTTP / WebSocket 接口契约（状态、诊断、认证、控制权、设备操作、文件管理） |
 | [`doc/fnos-fpk.md`](doc/fnos-fpk.md) | 飞牛 NAS 部署、升级、认证、日志与排障 |
 | [`doc/android-apk.md`](doc/android-apk.md) | Root 手机自托管模式 |
