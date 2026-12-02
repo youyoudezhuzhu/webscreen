@@ -22,10 +22,12 @@
     ['appShell', 'serviceDot', 'serviceStateText', 'versionText', 'cmdTitle', 'cmdSub', 'cmdRefresh',
       'themeBtn', 'langSelect', 'logoutBtn', 'view-devices', 'view-diagnostics', 'view-settings',
       'serviceWarnings', 'statTotal', 'statOnline', 'statStreaming', 'statUsb', 'statWifi',
+      'deviceCount',
       'deviceSearch', 'filterChips', 'toggleIgnoredBtn', 'toggleIgnoredLabel', 'sortSelect',
       'deviceGrid', 'deviceState', 'deviceEvents', 'eventsCopyBtn', 'ignoredPanel', 'ignoredList',
       'deviceDetail', 'detailName', 'detailSerial', 'detailBody', 'detailClose', 'consoleBackdrop',
-      'diagRoot', 'settingsRoot', 'navRail', 'rescanBtn', 'pairBtn', 'addWirelessBtn'
+      'diagRoot', 'settingsRoot', 'navRail', 'rescanBtn', 'pairBtn', 'addWirelessBtn',
+      'cmdService', 'cmdServiceDot', 'cmdServiceText'
     ].forEach(function (id) { dom[id] = $(id); });
   }
 
@@ -110,17 +112,18 @@
   }
   function renderStatus() {
     const s = state.status;
-    if (dom.serviceDot) {
-      let cls = 'status-dot';
-      if (s) {
-        if (s.state === 'RUNNING') cls += ' status-dot--online';
-        else if (s.state === 'DEGRADED' || s.state === 'RECOVERING' || s.state === 'STARTING') cls += ' status-dot--warning status-dot--pulse';
-        else cls += ' status-dot--danger';
-      } else cls += ' status-dot--danger';
-      dom.serviceDot.className = cls;
-    }
+    let serviceDotClass = 'status-dot';
+    if (s) {
+      if (s.state === 'RUNNING') serviceDotClass += ' status-dot--online';
+      else if (s.state === 'DEGRADED' || s.state === 'RECOVERING' || s.state === 'STARTING') serviceDotClass += ' status-dot--warning status-dot--pulse';
+      else serviceDotClass += ' status-dot--danger';
+    } else serviceDotClass += ' status-dot--danger';
+    if (dom.serviceDot) dom.serviceDot.className = serviceDotClass;
+    if (dom.cmdServiceDot) dom.cmdServiceDot.className = serviceDotClass;
+    if (dom.cmdService) dom.cmdService.hidden = !s;
     if (s) {
       setText(dom.serviceStateText, stateLabel(s.state) + (s.version ? ' · v' + s.version : ''));
+      setText(dom.cmdServiceText, stateLabel(s.state));
       setText(dom.versionText, 'WebScreen v' + (s.version || '?') + ' · ' +
         (s.mode === 'local-root' ? i18n.t('mode_local_root') : i18n.t('mode_nas')));
       if (s.devices) {
@@ -448,7 +451,11 @@
     name.className = 'device-card__name grow';
     const badges = document.createElement('div');
     badges.className = 'device-card__badges';
-    head.appendChild(dot);
+    const avatar = document.createElement('span');
+    avatar.className = 'device-card__avatar';
+    avatar.innerHTML = WS.icon('phone');
+    avatar.appendChild(dot);
+    head.appendChild(avatar);
     head.appendChild(name);
     head.appendChild(badges);
     const meta = document.createElement('div');
@@ -494,7 +501,8 @@
       }
     });
     streamBtn.addEventListener('click', function (ev) { ev.stopPropagation(); startStream(dev.serial); });
-    const refs = { card, dot, name, badges, metaModel, metaInfo, serial, streamBtn, streamLabel, configBtn, renameBtn, powerBtn, removeBtn };
+    const refs = { card, dot, name, badges, metaModel, metaInfo, serial, streamBtn, streamLabel, configBtn, renameBtn, powerBtn, removeBtn,
+      avatarUse: avatar.querySelector('use') };
     state.cards.set(dev.serial, { node: card, refs: refs });
     return { node: card, refs: refs };
   }
@@ -510,9 +518,15 @@
     else if (dev.status === 'UNAUTHORIZED') dotClass += ' status-dot--warning';
     else dotClass += ' status-dot--danger';
     if (refs.dot.className !== dotClass) refs.dot.className = dotClass;
+    if (refs.avatarUse) {
+      const avatarIcon = dev.deviceType === 'linux' ? 'monitor' : 'phone';
+      refs.avatarUse.setAttribute('href', 'static/icons.svg#i-' + avatarIcon);
+    }
     setText(refs.name, dev.name || dev.serial);
     setText(refs.serial, dev.serial + (dev.address && dev.address !== dev.serial ? ' · ' + dev.address : ''));
-    setText(refs.metaModel, dev.model || dev.autoName || transportLabel(dev.transport));
+    // Avoid repeating the model when it is already used as the card title.
+    const model = dev.model || dev.autoName || '';
+    setText(refs.metaModel, model && model !== (dev.name || '') ? model : '');
     const info = state.infoCache.get(dev.serial);
     let infoText = '';
     if (info && info.data) {
@@ -546,6 +560,7 @@
     if (!grid) return;
     if (!state.devicesLoaded && !state.skeletonShown) {
       state.skeletonShown = true;
+      setText(dom.deviceCount, '—');
       WS.clear(grid);
       for (let i = 0; i < 6; i++) {
         const sk = document.createElement('div');
@@ -558,6 +573,8 @@
     if (!state.devicesLoaded) return;
     if (state.skeletonShown) { state.skeletonShown = false; WS.clear(grid); }
     const visible = visibleDevices();
+    const total = state.devices.length;
+    setText(dom.deviceCount, visible.length === total ? total : visible.length + ' / ' + total);
     const visibleSerials = new Set(visible.map(function (d) { return d.serial; }));
     state.cards.forEach(function (entry, serial) {
       if (!visibleSerials.has(serial)) {

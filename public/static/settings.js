@@ -283,8 +283,12 @@
         document.body.classList.toggle('density-compact', value === 'compact');
       })));
 
-    sec.appendChild(row(i18n.t('keep_awake'), i18n.t('wake_lock_unsupported'),
-      switchInput(s.keepAwake !== false, function (value) { saveSettings({ keepAwake: value }); }, i18n.t('keep_awake'))));
+    const wakeSupported = !!(navigator.wakeLock && window.isSecureContext);
+    const wakeSwitch = switchInput(s.keepAwake !== false && wakeSupported,
+      function (value) { saveSettings({ keepAwake: value }); }, i18n.t('keep_awake'));
+    if (!wakeSupported) wakeSwitch.disabled = true;
+    sec.appendChild(row(i18n.t('keep_awake'),
+      wakeSupported ? i18n.t('keep_awake_desc') : i18n.t('wake_lock_unsupported'), wakeSwitch));
     return sec;
   }
 
@@ -546,6 +550,7 @@
     });
 
     const content = document.createElement('div');
+    content.className = 'settings-content';
     content.style.minWidth = '0';
     content.appendChild(buildGeneral());
     const network = buildNetwork();
