@@ -84,6 +84,10 @@ func New(config WebMasterConfig, staticFS fs.FS) *WebMaster {
 		WSManager:            NewWebSocketManager(),
 		health:               newHealthRegistry(),
 	}
+	// Both transports must serialise scrcpy startup for a device, and the
+	// WebSocket fallback must be able to stop an abandoned WebRTC pipeline.
+	wm.WSManager.agentInit = wm.WebRTCManager.agentInit
+	wm.WSManager.BeforeAgentStart = wm.WebRTCManager.CloseIdleAgent
 	wm.jwtSecret = loadOrCreateJWTSecret()
 	wm.supervisor = newAgentSupervisor(wm.WebRTCManager, wm.health)
 	return wm

@@ -141,12 +141,20 @@ type WebSocketManager struct {
 	sync.RWMutex
 	broadcasters         map[string]*WSDeviceBroadcaster
 	currentReceiptNumber map[string]uint32
+
+	// agentInit is shared with the WebRTC manager so only one transport can
+	// boot a scrcpy server for a device at a time.
+	agentInit *agentInitLocks
+	// BeforeAgentStart lets the WebRTC manager release an abandoned pipeline
+	// before the fallback transport starts its own server.
+	BeforeAgentStart func(deviceIdentifier string)
 }
 
 func NewWebSocketManager() *WebSocketManager {
 	return &WebSocketManager{
 		broadcasters:         make(map[string]*WSDeviceBroadcaster),
 		currentReceiptNumber: make(map[string]uint32),
+		agentInit:            newAgentInitLocks(),
 	}
 }
 
@@ -187,93 +195,137 @@ func (manager *WebSocketManager) Start(deviceIdentifier string, receiptNo uint32
 }
 
 func (manager *WebSocketManager) ensureAgent(deviceIdentifier string, receiptNo uint32, agentConfig sagent.AgentConfig) error {
-	manager.Lock()
-	broadcaster, exists := manager.broadcasters[deviceIdentifier]
-	if !exists {
-		manager.Unlock()
-		return fmt.Errorf("broadcaster should exist at this point")
+	// A WebRTC session and its fallback must never boot scrcpy at the same time
+	// for one device: the two servers remove each other's reverse tunnels.
+	unlockInit := manager.agentInit.lock(deviceIdentifier)
+	defer unlockInit()
+
+	// If a WebRTC attempt was abandoned while its scrcpy server was still
+	// booting, it may have installed an agent after its viewer left. Stop it
+	// before taking over with the WebSocket pipeline.
+	if manager.BeforeAgentStart != nil {
+		manager.BeforeAgentStart(deviceIdentifier)
 	}
 
 	configKey := agentConfigKey(agentConfig)
+
+	manager.RLock()
+	broadcaster, exists := manager.broadcasters[deviceIdentifier]
+	manager.RUnlock()
+	if !exists {
+		return fmt.Errorf("broadcaster should exist at this point")
+	}
+
+	broadcaster.Lock.Lock()
 	if broadcaster.Agent != nil {
 		configChanged := broadcaster.AgentConfigKey != configKey
 		starting := time.Since(broadcaster.AgentSince) < agentStartGrace
 		dead := !broadcaster.Agent.Alive() && !starting
-		if configChanged || dead {
-			log.Printf("[websocket] rebuilding agent for device %s (alive=%v configChanged=%v starting=%v)",
-				deviceIdentifier, broadcaster.Agent.Alive(), configChanged, starting)
-			broadcaster.Agent.Close()
-			broadcaster.Agent = nil
-		}
-	}
-
-	if broadcaster.Agent == nil {
-		// Pass nil to videoTrack and audioTrack as they are not used for pure websocket streaming.
-		// Note: ensure streamAgent does not crash if these are nil, or handles it appropriately.
-		agent := sagent.New(agentConfig, nil, nil)
-
-		// InitDriver requires a dummy codec mapping since we are not gathering ICE candidates
-		dummyCodec := webrtc.RTPCodecParameters{
-			RTPCodecCapability: webrtc.RTPCodecCapability{
-				MimeType: webrtc.MimeTypeH264,
-			},
-			PayloadType: PAYLOAD_TYPE_H264_PROFILE_HIGH_5_1,
-		}
-
-		err := agent.InitDriver(dummyCodec)
-		if err != nil {
-			manager.Unlock()
-			return fmt.Errorf("failed to init driver: %v", err)
-		}
-
-		// Double check concurrency
-		if broadcaster.Agent != nil {
-			manager.Unlock()
+		if !configChanged && !dead {
+			broadcaster.Lock.Unlock()
 			return nil
 		}
-
-		agent.OnVideoFrame = func(data []byte) {
-			manager.BroadcastVideo(deviceIdentifier, data)
-		}
-		// Audio rides the same WebSocket: the browser decodes Opus with
-		// WebCodecs and plays it with a small buffer (video stays low latency).
-		agent.OnAudioFrame = func(data []byte) {
-			manager.BroadcastAudio(deviceIdentifier, data)
-		}
-
-		broadcaster.Agent = agent
-		broadcaster.AgentConfigKey = configKey
-		broadcaster.AgentSince = time.Now()
-		go agent.Start()
-
-		go func() {
-			for event := range agent.FeedbackEvents() {
-				// Binary feedback frame: 0x01 + payload (clipboard / text message).
-				// A text message would corrupt binary payloads (invalid UTF-8).
-				frame := make([]byte, 1+len(event))
-				frame[0] = wsFrameFeedback
-				copy(frame[1:], event)
-				broadcaster.Lock.RLock()
-				for _, sub := range broadcaster.Subscribers {
-					sub.enqueue(frame)
-				}
-				broadcaster.Lock.RUnlock()
-			}
-		}()
+		log.Printf("[websocket] rebuilding agent for device %s (alive=%v configChanged=%v starting=%v)",
+			deviceIdentifier, broadcaster.Agent.Alive(), configChanged, starting)
+		old := broadcaster.Agent
+		broadcaster.Agent = nil
+		broadcaster.AgentConfigKey = ""
+		broadcaster.Lock.Unlock()
+		old.Close()
+	} else {
+		broadcaster.Lock.Unlock()
 	}
-	manager.Unlock()
+
+	// Pass nil to videoTrack and audioTrack as they are not used for pure
+	// websocket streaming. Build outside the manager lock: scrcpy startup takes
+	// seconds and must not block other devices.
+	agent := sagent.New(agentConfig, nil, nil)
+
+	// InitDriver requires a dummy codec mapping since we are not gathering ICE candidates.
+	dummyCodec := webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType: webrtc.MimeTypeH264,
+		},
+		PayloadType: PAYLOAD_TYPE_H264_PROFILE_HIGH_5_1,
+	}
+
+	if err := agent.InitDriver(dummyCodec); err != nil {
+		agent.Close()
+		return fmt.Errorf("failed to init driver: %v", err)
+	}
+
+	agent.OnVideoFrame = func(data []byte) {
+		manager.BroadcastVideo(deviceIdentifier, data)
+	}
+	// Audio rides the same WebSocket: the browser decodes Opus with WebCodecs
+	// and plays it with a small buffer (video stays low latency).
+	agent.OnAudioFrame = func(data []byte) {
+		manager.BroadcastAudio(deviceIdentifier, data)
+	}
+
+	// Install only if this broadcaster still owns the device and the requesting
+	// browser is still connected. The browser may have closed the socket while
+	// scrcpy was booting; installing then would leak a server nobody can stop.
+	manager.RLock()
+	if manager.broadcasters[deviceIdentifier] != broadcaster {
+		manager.RUnlock()
+		agent.Close()
+		return fmt.Errorf("subscriber disconnected during agent init")
+	}
+	broadcaster.Lock.Lock()
+	if _, subscribed := broadcaster.Subscribers[receiptNo]; !subscribed {
+		broadcaster.Lock.Unlock()
+		manager.RUnlock()
+		agent.Close()
+		return fmt.Errorf("subscriber disconnected during agent init")
+	}
+	if broadcaster.Agent != nil {
+		// Another request created one while we were negotiating.
+		broadcaster.Lock.Unlock()
+		manager.RUnlock()
+		agent.Close()
+		return nil
+	}
+	broadcaster.Agent = agent
+	broadcaster.AgentConfigKey = configKey
+	broadcaster.AgentSince = time.Now()
+	broadcaster.Lock.Unlock()
+	manager.RUnlock()
+
+	go agent.Start()
+
+	go func() {
+		for event := range agent.FeedbackEvents() {
+			// Binary feedback frame: 0x01 + payload (clipboard / text message).
+			// A text message would corrupt binary payloads (invalid UTF-8).
+			frame := make([]byte, 1+len(event))
+			frame[0] = wsFrameFeedback
+			copy(frame[1:], event)
+			broadcaster.Lock.RLock()
+			for _, sub := range broadcaster.Subscribers {
+				sub.enqueue(frame)
+			}
+			broadcaster.Lock.RUnlock()
+		}
+	}()
 
 	return nil
 }
 
 func (manager *WebSocketManager) GetAgent(deviceIdentifier string) (*sagent.Agent, bool) {
 	manager.RLock()
-	defer manager.RUnlock()
 	b, exists := manager.broadcasters[deviceIdentifier]
-	if !exists || b.Agent == nil {
+	manager.RUnlock()
+	if !exists {
 		return nil, false
 	}
-	return b.Agent, true
+	b.Lock.RLock()
+	agent := b.Agent
+	b.Lock.RUnlock()
+	if agent == nil {
+		return nil, false
+	}
+	return agent, true
 }
 
 func (manager *WebSocketManager) GetSubscriber(deviceIdentifier string, receiptNo uint32) (*WSSubscriber, bool) {
@@ -343,14 +395,13 @@ func (manager *WebSocketManager) BroadcastVideo(deviceIdentifier string, data []
 			dropped = true
 		}
 	}
+	agent := broadcaster.Agent
 	broadcaster.Lock.RUnlock()
 
 	// A dropped frame breaks the H.264 chain until the next keyframe: ask for a
 	// fresh IDR so a briefly slow client recovers instead of showing artifacts.
-	if dropped {
-		if agent := broadcaster.Agent; agent != nil {
-			agent.PLIRequest()
-		}
+	if dropped && agent != nil {
+		agent.PLIRequest()
 	}
 }
 
@@ -379,6 +430,6 @@ func (manager *WebSocketManager) RemoveSubscriber(deviceIdentifier string, recei
 	manager.Unlock()
 	if agent != nil {
 		log.Printf("[websocket] closing agent for device %s (no subscribers left)", deviceIdentifier)
-		agent.Close()
+		manager.agentInit.run(deviceIdentifier, agent.Close)
 	}
 }

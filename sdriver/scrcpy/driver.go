@@ -497,8 +497,11 @@ func New(config map[string]string) (*ScrcpyDriver, error) {
 	log.Println("start tcp listening")
 
 	// 设置一个总的超时时间，如果在这个时间内没有建立所有连接，就认为失败
-	// scrcpy-server 启动失败通常会很快退出，或者根本连不上
-	timeout := time.Second * 5
+	// scrcpy-server 启动失败通常会很快退出，或者根本连不上。
+	// 这个预算从 StartScrcpyServer 返回时开始计时，其中已经包含它内部的
+	// 2 秒等待和 adb shell 启动耗时；5 秒在慢设备/模拟器上会让 scrcpy
+	// 还没完成启动就被判超时，因此留出足够余量（仍由外层重试兜底）。
+	timeout := time.Second * 15
 	if tcpListener, ok := listener.(*net.TCPListener); ok {
 		tcpListener.SetDeadline(time.Now().Add(timeout))
 	}

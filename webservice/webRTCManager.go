@@ -140,12 +140,17 @@ type WebRTCManager struct {
 	broadcasters map[string]*DeviceBroadcaster // deviceIdentifier -> Broadcaster
 
 	currentReceiptNumber map[string]uint32
+
+	// agentInit is shared with the WebSocket manager so both transports cannot
+	// boot a scrcpy server for the same device at the same time.
+	agentInit *agentInitLocks
 }
 
 func NewWebRTCManager() *WebRTCManager {
 	wm := &WebRTCManager{
 		broadcasters:         make(map[string]*DeviceBroadcaster),
 		currentReceiptNumber: make(map[string]uint32),
+		agentInit:            newAgentInitLocks(),
 	}
 	// go func() {
 	// 	for {
@@ -435,6 +440,12 @@ func (manager *WebRTCManager) ensureAgent(deviceIdentifier string, receiptNo uin
 	}
 	configKey := agentConfigKey(agentConfig)
 
+	// The WebSocket fallback shares this lock: a browser switching transport is
+	// not allowed to boot a second scrcpy server while this attempt is still
+	// starting one.
+	unlockInit := manager.agentInit.lock(deviceIdentifier)
+	defer unlockInit()
+
 	b.CreateMu.Lock()
 	defer b.CreateMu.Unlock()
 
@@ -480,7 +491,27 @@ func (manager *WebRTCManager) ensureAgent(deviceIdentifier string, receiptNo uin
 		return err
 	}
 
+	// The browser may have abandoned WebRTC (closed the signalling socket or
+	// switched to the WebSocket transport) while scrcpy was booting. In that
+	// case RemoveSubscriber has already forgotten this broadcaster; installing
+	// the freshly created agent would leak a scrcpy server that nobody can see
+	// or stop, and it would compete with the fallback session.
+	manager.RLock()
+	stillCurrent := manager.broadcasters[deviceIdentifier] == b
+	manager.RUnlock()
+	if !stillCurrent {
+		log.Printf("[webrtc] dropping agent for device %s: session closed during startup", deviceIdentifier)
+		agent.Close()
+		return fmt.Errorf("session closed during agent init")
+	}
+
 	b.Lock.Lock()
+	if _, subscribed := b.Subscribers[receiptNo]; !subscribed {
+		b.Lock.Unlock()
+		log.Printf("[webrtc] dropping agent for device %s: subscriber left during startup", deviceIdentifier)
+		agent.Close()
+		return fmt.Errorf("subscriber disconnected during agent init")
+	}
 	if b.Agent != nil {
 		// Another request created one while we were negotiating.
 		b.Lock.Unlock()
@@ -496,6 +527,42 @@ func (manager *WebRTCManager) ensureAgent(deviceIdentifier string, receiptNo uin
 
 	manager.startAgentPipeline(b, agent)
 	return nil
+}
+
+// CloseIdleAgent stops the WebRTC pipeline of a device when no WebRTC viewer
+// remains. The WebSocket media transport calls it before booting its own agent,
+// so an abandoned WebRTC attempt that finished booting late cannot leave a
+// second scrcpy server competing with the fallback session.
+//
+// It is called with the shared agent-init lock held and therefore must not
+// acquire it again; the caller's lock already keeps a new scrcpy startup out
+// until this teardown is complete.
+//
+// A device that still has WebRTC subscribers is left alone: those viewers must
+// keep their pipeline.
+func (manager *WebRTCManager) CloseIdleAgent(deviceIdentifier string) {
+	manager.Lock()
+	b, exists := manager.broadcasters[deviceIdentifier]
+	if !exists {
+		manager.Unlock()
+		return
+	}
+	b.Lock.Lock()
+	if len(b.Subscribers) > 0 {
+		b.Lock.Unlock()
+		manager.Unlock()
+		return
+	}
+	agent := b.Agent
+	b.Agent = nil
+	b.AgentConfigKey = ""
+	b.Lock.Unlock()
+	manager.Unlock()
+
+	if agent != nil {
+		log.Printf("[webrtc] closing idle agent for device %s before WebSocket takeover", deviceIdentifier)
+		agent.Close()
+	}
 }
 
 // GetAgent returns the live agent of a device, if any.
@@ -922,7 +989,10 @@ func (manager *WebRTCManager) RemoveSubscriber(deviceIdentifier string, receiptN
 		_ = sub.PeerConnection.Close()
 	}
 	if agent != nil {
-		agent.Close()
+		// Serialise teardown with the fallback transport's startup: removing
+		// this pipeline's reverse tunnel while the other transport is booting
+		// made its scrcpy server miss the accept deadline.
+		manager.agentInit.run(deviceIdentifier, agent.Close)
 	}
 }
 

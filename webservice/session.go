@@ -248,6 +248,11 @@ func (manager *WebRTCManager) RebuildAgent(deviceIdentifier, reason string) erro
 		return fmt.Errorf("no broadcaster for device %s", deviceIdentifier)
 	}
 
+	// A rebuild boots a scrcpy server, so it must respect the same per-device
+	// slot as first-time startup and the WebSocket fallback.
+	unlockInit := manager.agentInit.lock(deviceIdentifier)
+	defer unlockInit()
+
 	b.CreateMu.Lock()
 	defer b.CreateMu.Unlock()
 
@@ -282,16 +287,27 @@ func (manager *WebRTCManager) RebuildAgent(deviceIdentifier, reason string) erro
 		return fmt.Errorf("rebuild agent for %s: %w", deviceIdentifier, err)
 	}
 
+	// Install only if the session still exists: the last viewer may have left
+	// while scrcpy was booting, and RemoveSubscriber would already have looked
+	// at (and missed) this agent.
+	manager.RLock()
+	if manager.broadcasters[deviceIdentifier] != b {
+		manager.RUnlock()
+		agent.Close()
+		return fmt.Errorf("session closed during agent rebuild")
+	}
 	b.Lock.Lock()
 	if b.Agent != nil {
 		// Somebody else rebuilt it while we were working.
 		b.Lock.Unlock()
+		manager.RUnlock()
 		agent.Close()
 		return nil
 	}
 	b.Agent = agent
 	b.AgentConfigKey = cfgKey
 	b.Lock.Unlock()
+	manager.RUnlock()
 
 	manager.startAgentPipeline(b, agent)
 	log.Printf("[webrtc] rebuilt agent for device %s (%s)", deviceIdentifier, reason)
