@@ -33,6 +33,7 @@
     mediaMeta: null,
     control: null,
     controlSupported: true,
+    videoLive: false,
     controlFetches: 0,
     controlTimer: null,
     heartbeatTimer: null,
@@ -169,9 +170,57 @@
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 
     if (!state.config) {
-      showConfigError();
+      // Deep links (/screen/<id>) normally carry no stream settings. Recover a
+      // usable config from the service instead of dead-ending on "no config",
+      // so bookmarks, refreshes after storage clears and shared links work.
+      setConnState('connecting', i18n.t('conn_connecting'));
+      hydrateConfigFromServer().then(function (cfg) {
+        if (!cfg) { showConfigError(); return; }
+        state.config = cfg;
+        startWithConfig();
+      }).catch(function () { showConfigError(); });
       return;
     }
+    startWithConfig();
+  }
+
+  async function hydrateConfigFromServer() {
+    if (!state.parsed || !state.parsed.deviceID) return null;
+    const data = await WS.api('/api/device/list', { timeoutMs: 8000 });
+    const list = data && Array.isArray(data.devices) ? data.devices : [];
+    const wanted = String(state.parsed.deviceID);
+    const dev = list.filter(function (d) {
+      return d && (String(d.device_id) === wanted || String(d.serial) === wanted);
+    })[0];
+    if (!dev) return null;
+    if (state.parsed.legacy) {
+      state.parsed.deviceType = dev.device_type || 'android';
+      state.parsed.deviceIP = dev.ip || state.parsed.deviceIP || '';
+      state.parsed.devicePort = String(dev.port === undefined || dev.port === null ? '' : dev.port);
+    }
+    const s = state.settings || {};
+    const cfg = {
+      device_name: dev.name || dev.auto_name || '',
+      device_type: dev.device_type || state.parsed.deviceType || 'android',
+      device_id: String(dev.device_id || dev.serial || wanted),
+      device_ip: String(dev.ip || state.parsed.deviceIP || '0'),
+      device_port: String(dev.port === undefined || dev.port === null || dev.port === ''
+        ? (state.parsed.devicePort || '0') : dev.port),
+      av_sync: false,
+      use_local_timestamp: false,
+      driver_config: {
+        video_codec: s.defaultCodec || 'h264',
+        video_bit_rate: s.defaultBitrate || '8000000',
+        max_fps: s.defaultFps || '60',
+        audio: s.defaultAudio === false ? 'false' : 'true',
+        control: 'true'
+      }
+    };
+    const normalize = window.normalizeStreamConfig || function (v) { return v; };
+    return normalize(cfg);
+  }
+
+  function startWithConfig() {
     saveLocalConfig(state.config);
     setDeviceTitle(state.config.device_name || state.parsed.deviceID || 'WebScreen');
     dom.deviceSub.textContent = [state.config.device_type, state.parsed.deviceID,
@@ -239,13 +288,13 @@
       },
       onState: onSessionState,
       onTrack: function () {
-        dom.stagePlaceholder.hidden = true;
         applyZoom();
       },
       onMeta: onMeta,
       onConnected: function (info) {
-        dom.stagePlaceholder.hidden = true;
         dom.connOverlay.hidden = true;
+        if (state.videoLive) dom.stagePlaceholder.hidden = true;
+        else showWaitingForVideo();
         dom.btnRetry.hidden = true;
         restoreToolbars();
         if (info && info.recovered) loadControlState(true);
@@ -267,6 +316,27 @@
   function onSessionState(info) {
     state.lastSessionState = info;
     setConnState(info.state, info.message, info);
+  }
+
+  // A media track can arrive seconds before the first encoded frame. Keep the
+  // staging card visible until the video element really has pixels, otherwise
+  // users stare at the browser's default 300×150 black video box.
+  function showWaitingForVideo() {
+    dom.stagePlaceholder.hidden = false;
+    dom.placeholderSpinner.classList.remove('hidden');
+    dom.placeholderTitle.textContent = i18n.t('conn_waiting_video');
+    dom.placeholderDesc.textContent = i18n.t('conn_waiting_video_desc');
+    dom.placeholderRetry.hidden = true;
+  }
+
+  function markVideoLive() {
+    if (state.videoLive) return;
+    const v = dom.remoteVideo;
+    if (!v || !v.videoWidth || !v.videoHeight) return;
+    state.videoLive = true;
+    v.classList.add('is-live');
+    if (dom.connOverlay.hidden) dom.stagePlaceholder.hidden = true;
+    applyZoom();
   }
 
   function setConnState(kind, message, info) {
@@ -305,6 +375,7 @@
     const showOverlay = recovering || failed;
     dom.connOverlay.hidden = !showOverlay;
     if (showOverlay) {
+      dom.stagePlaceholder.hidden = true;
       dom.overlaySpinner.classList.toggle('hidden', failed);
       dom.overlayTitle.textContent = failed ? i18n.t('conn_failed') : i18n.t('conn_reconnecting', { n: info.attempt || 1 });
       const seconds = Math.max(0, Math.ceil((info.remainingMs || 0) / 1000));
@@ -322,7 +393,8 @@
       dom.placeholderRetry.hidden = true;
     }
     if (kind === 'connected') {
-      dom.stagePlaceholder.hidden = true;
+      if (state.videoLive) dom.stagePlaceholder.hidden = true;
+      else showWaitingForVideo();
       scheduleAutoHide();
     } else {
       restoreToolbars(true);
@@ -603,6 +675,7 @@
     dom.mFrames.textContent = s.frames_decoded ? String(s.frames_decoded) : '—';
     dom.mFreeze.textContent = s.freeze_count !== undefined ? String(s.freeze_count) : '—';
     dom.mAudio.textContent = s.audio_bitrate_kbps ? WS.fmt.bitrate(s.audio_bitrate_kbps) : '—';
+    if (s.fps && s.fps > 0) markVideoLive();
     updateQualityChip();
     updateStatsNote();
   }
@@ -1396,6 +1469,9 @@
     }
     dom.remoteVideo.addEventListener('loadedmetadata', applyZoom);
     dom.remoteVideo.addEventListener('resize', applyZoom);
+    ['loadeddata', 'playing', 'resize'].forEach(function (evt) {
+      dom.remoteVideo.addEventListener(evt, markVideoLive);
+    });
   }
 
   function bindVisibility() {
